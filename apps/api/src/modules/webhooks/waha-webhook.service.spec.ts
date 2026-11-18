@@ -288,6 +288,54 @@ describe('WahaWebhookService', () => {
       expect(registrarMensagem).not.toHaveBeenCalled();
     });
 
+    it('ignora status de contato e não pede resposta à IA', async () => {
+      // O status chega como mensagem de `status@broadcast`. Responder para esse
+      // endereço PUBLICA no status do escritório (aconteceu com um cliente).
+      const { servico, registrarMensagem, enfileirar, criarLead } = montar();
+
+      await servico.processar(
+        ESCRITORIO,
+        mensagem({
+          from: 'status@broadcast',
+          participant: '5511999998888@c.us',
+          body: 'Bom dia! Promoção hoje',
+        }),
+      );
+      await servico.processar(
+        ESCRITORIO,
+        mensagem({
+          event: 'message.any',
+          from: 'status@broadcast',
+          hasMedia: true,
+          body: undefined,
+        }),
+      );
+
+      expect(criarLead).not.toHaveBeenCalled();
+      expect(registrarMensagem).not.toHaveBeenCalled();
+      expect(enfileirar).not.toHaveBeenCalled();
+    });
+
+    it('ignora o próprio status, lista de transmissão e canal', async () => {
+      const { servico, registrarMensagem, enfileirar } = montar();
+
+      await servico.processar(
+        ESCRITORIO,
+        mensagem({ fromMe: true, to: 'status@broadcast' }),
+      );
+      await servico.processar(
+        ESCRITORIO,
+        mensagem({ from: '1683838383@broadcast' }),
+      );
+      await servico.processar(
+        ESCRITORIO,
+        mensagem({ from: '120363111111111111@newsletter' }),
+      );
+
+      expect(registrarMensagem).not.toHaveBeenCalled();
+      expect(enfileirar).not.toHaveBeenCalled();
+    });
+
     it('ignora evento de tipo desconhecido', async () => {
       const { servico, registrarMensagem } = montar();
 

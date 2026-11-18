@@ -1,5 +1,6 @@
 import { HttpException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { ehEnderecoDeTransmissao } from '@/common/whatsapp/endereco-de-transmissao';
 
 export interface ConfigWaha {
   apiUrl: string;
@@ -246,6 +247,14 @@ export class WahaService {
   }
 
   private normalizarDestino(destino: string): string {
+    // Última barreira: enviar para `status@broadcast` publica no status do
+    // número do escritório. Nenhum caminho do sistema pode chegar aqui com isso.
+    if (ehEnderecoDeTransmissao(destino)) {
+      throw new HttpException(
+        `Envio recusado: ${destino} é status, lista de transmissão ou canal`,
+        400,
+      );
+    }
     if (destino.includes('@')) return destino;
     return `${destino.replace(/\D/g, '')}@c.us`;
   }
