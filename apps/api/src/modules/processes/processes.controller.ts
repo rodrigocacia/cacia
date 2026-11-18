@@ -47,6 +47,16 @@ export class ProcessesController {
     return this.processes.detalhar(officeId, id);
   }
 
+  /** Pede de novo à Judit os dados do processo. */
+  @Post(':id/refresh')
+  @HttpCode(HttpStatus.ACCEPTED)
+  reconsultar(
+    @CurrentOffice() officeId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.processes.reconsultar(officeId, id);
+  }
+
   @Get(':id/progresses')
   andamentos(
     @CurrentOffice() officeId: string,

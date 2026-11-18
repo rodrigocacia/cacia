@@ -10,11 +10,12 @@ import { ProcessUpdateStatus } from '@cacia/database';
 import { PrismaService } from '@/infra/prisma/prisma.service';
 import { JuditService } from '@/integrations/judit/judit.service';
 import { janela, montarPaginacao } from '@/common/dto/paginacao.dto';
-import type {
-  AtualizarProcessoDto,
-  CriarAndamentoDto,
-  CriarProcessoDto,
-  ListarProcessosDto,
+import {
+  CAMPOS_DISPUTADOS_COM_A_JUDIT,
+  type AtualizarProcessoDto,
+  type CriarAndamentoDto,
+  type CriarProcessoDto,
+  type ListarProcessosDto,
 } from './dto/process.dto';
 
 const CAMPOS = {
@@ -107,6 +108,22 @@ export class ProcessesService {
         subjects: true,
         parties: true,
         juditStatus: true,
+        freeJustice: true,
+        secrecyLevel: true,
+        justiceDescription: true,
+        // Capa do processo (PJe), preenchida à mão
+        judicialClass: true,
+        mainSubject: true,
+        jurisdiction: true,
+        judgingBody: true,
+        filedAt: true,
+        taxAmount: true,
+        digitalCourt: true,
+        injunction: true,
+        priority: true,
+        judicialPosition: true,
+        competence: true,
+        manualFields: true,
         // E-mail e telefone: a aba de informações do processo os exibe
         customer: {
           select: {
@@ -218,11 +235,48 @@ export class ProcessesService {
   }
 
   /**
-   * Processos sem monitoramento contínuo.
+   * Pede de novo à Judit os dados do processo.
    *
-   * Existe para tornar visível o que antes era silencioso: um processo que
-   * não recebe movimentação parece apenas um processo parado.
+   * Serve aos processos cujos dados nunca chegaram — o webhook antigo
+   * descartava todo evento — e a quem quer a ficha atualizada agora, sem
+   * esperar a próxima movimentação. Sem monitoramento ativo, registra também
+   * o monitoramento.
    */
+  async reconsultar(officeId: string, id: string) {
+    const processo = await this.prisma.process.findFirst({
+      where: { id, officeId, deletedAt: null },
+      select: { id: true, number: true, juditTrackingId: true },
+    });
+
+    if (!processo) throw new NotFoundException('Processo não encontrado');
+
+    if (!processo.juditTrackingId) {
+      await this.ativarAcompanhamento(officeId, processo.id, processo.number);
+      return { updateStatus: await this.statusDeAtualizacao(processo.id) };
+    }
+
+    const callback = `${this.config.getOrThrow<string>('APP_WEBHOOK_URL')}/webhooks/judit`;
+    const consulta = await this.judit.consultar(processo.number, callback);
+
+    await this.prisma.process.update({
+      where: { id: processo.id },
+      data: {
+        requestId: consulta.request_id,
+        updateStatus: ProcessUpdateStatus.PROCESSING,
+      },
+    });
+
+    return { updateStatus: ProcessUpdateStatus.PROCESSING };
+  }
+
+  private async statusDeAtualizacao(id: string) {
+    const atual = await this.prisma.process.findUnique({
+      where: { id },
+      select: { updateStatus: true },
+    });
+    return atual?.updateStatus;
+  }
+
   /**
    * Processos sem acompanhamento, de todos os escritórios.
    *
@@ -260,11 +314,30 @@ export class ProcessesService {
   }
 
   async atualizar(officeId: string, id: string, dto: AtualizarProcessoDto) {
-    await this.garantirQueExiste(officeId, id);
+    const atual = await this.prisma.process.findFirst({
+      where: { id, officeId, deletedAt: null },
+      select: { manualFields: true },
+    });
+
+    if (!atual) throw new NotFoundException('Processo não encontrado');
+
+    const { filedAt, ...resto } = dto;
+
+    // Editado à mão passa a valer mais que a próxima resposta da Judit
+    const editados = CAMPOS_DISPUTADOS_COM_A_JUDIT.filter(
+      (campo) => dto[campo] !== undefined,
+    );
+    const manualFields = [...new Set([...atual.manualFields, ...editados])];
 
     return this.prisma.process.update({
       where: { id },
-      data: dto,
+      data: {
+        ...resto,
+        ...(filedAt !== undefined && {
+          filedAt: filedAt ? new Date(filedAt) : null,
+        }),
+        ...(editados.length > 0 && { manualFields }),
+      },
       select: CAMPOS,
     });
   }

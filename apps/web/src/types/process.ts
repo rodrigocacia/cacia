@@ -94,6 +94,17 @@ export const processTypeConfig: ProcessTypeConfig = {
   [ProcessType.PREVIDENCIARIO]: "Previdenciário",
 }
 
+/** Parte como a Judit devolve */
+export interface ProcessParty {
+  name?: string
+  /** Active, Passive, Interested, Unknown — caixa varia */
+  side?: string
+  /** Autor, Réu, Advogado... */
+  person_type?: string
+  main_document?: string
+  lawyers?: { name?: string }[]
+}
+
 export interface Process {
   _id: string
   office: string
@@ -108,7 +119,8 @@ export interface Process {
   number: string
   description: string
   status: ProcessStatus
-  update_status: "PENDING" | "APPROVED" | "REJECTED"
+  /** Andamento da consulta na Judit */
+  update_status: "PENDING" | "PROCESSING" | "DONE" | "ERROR" | "CANCELLED"
   deleted_at: null
   courts: [
     {
@@ -123,16 +135,31 @@ export interface Process {
       date: string
     },
   ]
-  subjects: [
-    {
-      code: "10459"
-      name: "USUCAPIÃO ORDINÁRIA"
-      date: "2025-04-03T00:00:00.000Z"
-    },
-  ]
-  partie: []
+  subjects: {
+    code: string
+    name: string
+    date?: string
+  }[]
+  parties?: ProcessParty[]
   request_id: string
-  amount: number
+  amount: number | string | null
+  judit_status?: string
+
+  // Capa do processo (PJe) — preenchida à mão em "Editar processo"
+  judicial_class?: string | null
+  main_subject?: string | null
+  jurisdiction?: string | null
+  judging_body?: string | null
+  /** Autuação (data, ISO) */
+  filed_at?: string | null
+  tax_amount?: number | string | null
+  digital_court?: boolean | null
+  injunction?: boolean | null
+  priority?: string | null
+  judicial_position?: string | null
+  competence?: string | null
+  /** Campos que a Judit não sobrescreve mais, por terem sido corrigidos à mão */
+  manual_fields?: string[]
   area: string
   city: string
   county: string

@@ -28,6 +28,7 @@ import { DialogTitle } from "@radix-ui/react-dialog"
 
 import { Button, Button as CustomButton } from "@/components/ui/custom-button"
 import { Input } from "@/components/ui/custom-input"
+import { CustomSelect } from "@/components/ui/custom-select"
 import { CustomSelectWithNewAction } from "@/components/ui/custom-select-with-new-action"
 import { CustomTextarea } from "@/components/ui/custom-textarea"
 import { Toast } from "@/components/ui/toast"
@@ -46,6 +47,14 @@ import {
   CabecalhoDoFormulario,
   RodapeDoFormulario,
 } from "@/components/drawer-or-sheet/partes"
+
+import { capaParaApi, capaParaFormulario } from "./capa"
+
+const OPCOES_SIM_NAO = [
+  { value: "", label: "Não informado" },
+  { value: "sim", label: "Sim" },
+  { value: "nao", label: "Não" },
+]
 
 interface FormComponentProps {
   setOpen(value: boolean): void
@@ -83,7 +92,7 @@ function FormComponent({
     handleSubmit,
     setError,
     reset,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, dirtyFields },
   } = useForm<CreateProcessFormData>({
     resolver: zodResolver(createProcessFormSchema),
   })
@@ -96,6 +105,7 @@ function FormComponent({
         customer_id: process.customer?._id,
         number: process.number,
         description: process.description,
+        ...capaParaFormulario(process),
       })
     } else if (customerId) {
       reset({
@@ -136,6 +146,7 @@ function FormComponent({
         const result = await updateProcess({
           ...credentials,
           process_id: process._id,
+          capa: capaParaApi(data, dirtyFields, process),
         })
 
         if (!result.success) {
@@ -250,6 +261,130 @@ function FormComponent({
           )}
         />
       </div>
+
+      {process && (
+        <div className="flex flex-col gap-5">
+          <div>
+            <h3 className="text-[14.5px] font-semibold text-tinta">
+              Capa do processo
+            </h3>
+            <p className="mt-1 text-[13px] text-tinta-3">
+              Os mesmos dados da capa do PJe. Parte deles chega sozinha pela
+              consulta ao tribunal; o que você preencher aqui prevalece.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4 max-sm:grid-cols-1">
+            <Input
+              iconName={null}
+              {...register("judicial_class")}
+              label="Classe judicial"
+              placeholder="Ex.: Usucapião (49)"
+              error={errors?.judicial_class}
+            />
+            <Input
+              iconName={null}
+              {...register("main_subject")}
+              label="Assunto"
+              placeholder="Ex.: Usucapião Ordinária (10459)"
+              error={errors?.main_subject}
+            />
+            <Input
+              iconName={null}
+              {...register("jurisdiction")}
+              label="Jurisdição"
+              placeholder="Ex.: Comarca de Porto Velho"
+              error={errors?.jurisdiction}
+            />
+            <Input
+              iconName={null}
+              {...register("judging_body")}
+              label="Órgão julgador"
+              placeholder="Ex.: Porto Velho - 5ª Vara Cível"
+              error={errors?.judging_body}
+            />
+            <Input
+              iconName={null}
+              {...register("filed_at")}
+              label="Autuação"
+              placeholder="dd/mm/aaaa"
+              mask="birthdate"
+              error={errors?.filed_at}
+            />
+            <Input
+              iconName={null}
+              {...register("distribution_date")}
+              label="Última distribuição"
+              placeholder="dd/mm/aaaa"
+              mask="birthdate"
+              error={errors?.distribution_date}
+            />
+            <Input
+              iconName={null}
+              {...register("amount")}
+              label="Valor da causa (R$)"
+              placeholder="0,00"
+              mask="currency"
+              error={errors?.amount}
+            />
+            <Input
+              iconName={null}
+              {...register("tax_amount")}
+              label="Valor fiscal (R$)"
+              placeholder="0,00"
+              mask="currency"
+              error={errors?.tax_amount}
+            />
+
+            {(
+              [
+                ["secrecy", "Segredo de justiça?"],
+                ["digital_court", "Juízo 100% digital?"],
+                ["free_justice", "Justiça gratuita?"],
+                ["injunction", "Tutela/liminar?"],
+              ] as const
+            ).map(([nome, rotulo]) => (
+              <Controller
+                key={nome}
+                name={nome}
+                control={control}
+                render={({ field }) => (
+                  <CustomSelect
+                    label={rotulo}
+                    iconName={null}
+                    options={OPCOES_SIM_NAO}
+                    placeholder="Não informado"
+                    value={field.value ?? ""}
+                    onChange={field.onChange}
+                  />
+                )}
+              />
+            ))}
+
+            <Input
+              iconName={null}
+              {...register("priority")}
+              label="Prioridade"
+              placeholder="Ex.: Idoso(a)"
+              error={errors?.priority}
+            />
+            <Input
+              iconName={null}
+              {...register("judicial_position")}
+              label="Cargo judicial"
+              placeholder="Ex.: Juiz de Direito Titular"
+              error={errors?.judicial_position}
+            />
+            <Input
+              iconName={null}
+              {...register("competence")}
+              label="Competência"
+              placeholder="Ex.: Varas Cíveis"
+              error={errors?.competence}
+            />
+          </div>
+        </div>
+      )}
 
       <RodapeDoFormulario>
         <CustomButton

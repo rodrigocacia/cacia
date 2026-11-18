@@ -109,6 +109,110 @@ describe('JuditWebhookService', () => {
     });
   });
 
+  describe('envelope real da Judit', () => {
+    // A Judit envia { reference_type, reference_id, payload: { ... } }. A
+    // versão anterior lia request_id/response_data na raiz e descartava tudo.
+    it('localiza pelo tracking quando reference_type é tracking', async () => {
+      const { servico, findFirst, prisma } = montar();
+
+      await servico.processar({
+        event_type: 'response_created',
+        reference_type: 'tracking',
+        reference_id: 'trk-9',
+        payload: {
+          request_id: 'req-novo',
+          response_type: 'lawsuit',
+          response_data: { judge: 'FULANO', free_justice: true },
+        },
+      });
+
+      const where = (
+        findFirst.mock.calls[0]?.[0] as { where: Record<string, unknown> }
+      ).where;
+      expect(where.juditTrackingId).toBe('trk-9');
+
+      const args = (prisma.process.updateMany as ReturnType<typeof vi.fn>).mock
+        .calls[0]?.[0] as { data: { judge: string; freeJustice: boolean } };
+      expect(args.data.judge).toBe('FULANO');
+      expect(args.data.freeJustice).toBe(true);
+    });
+
+    it('localiza pelo request_id do payload numa consulta', async () => {
+      const { servico, findFirst } = montar();
+
+      await servico.processar({
+        reference_type: 'request',
+        reference_id: 'req-7',
+        payload: {
+          request_id: 'req-7',
+          response_type: 'lawsuit',
+          response_data: { steps: [] },
+        },
+      });
+
+      const where = (
+        findFirst.mock.calls[0]?.[0] as { where: Record<string, unknown> }
+      ).where;
+      expect(where.requestId).toBe('req-7');
+    });
+
+    it('ignora avisos que não trazem processo', async () => {
+      const { servico, findFirst } = montar();
+
+      await servico.processar({
+        reference_type: 'request',
+        reference_id: 'req-7',
+        payload: {
+          request_id: 'req-7',
+          response_type: 'application_info',
+        },
+      });
+
+      expect(findFirst).not.toHaveBeenCalled();
+    });
+
+    it('não sobrescreve a ficha com a resposta de instância superior', async () => {
+      const { servico, prisma, createMany } = montar({
+        processo: { ...PROCESSO, instance: 1 } as typeof PROCESSO,
+      });
+
+      await servico.processar(
+        evento({
+          response_data: {
+            instance: 2,
+            steps: [{ step_id: 'x', content: 'Recurso distribuído' }],
+          },
+        }),
+      );
+
+      expect(prisma.process.updateMany).not.toHaveBeenCalled();
+      expect(createMany).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('correções do advogado', () => {
+    it('não sobrescreve campo corrigido à mão', async () => {
+      const { servico, prisma } = montar({
+        processo: {
+          ...PROCESSO,
+          manualFields: ['amount', 'freeJustice'],
+        } as typeof PROCESSO,
+      });
+
+      await servico.processar(
+        evento({
+          response_data: { amount: 5, free_justice: false, judge: 'X' },
+        }),
+      );
+
+      const args = (prisma.process.updateMany as ReturnType<typeof vi.fn>).mock
+        .calls[0]?.[0] as { data: Record<string, unknown> };
+      expect(args.data).not.toHaveProperty('amount');
+      expect(args.data).not.toHaveProperty('freeJustice');
+      expect(args.data.judge).toBe('X');
+    });
+  });
+
   describe('andamentos', () => {
     it('deixa a deduplicação para o banco', async () => {
       // O sistema anterior comparava em memória, o que deixava passar

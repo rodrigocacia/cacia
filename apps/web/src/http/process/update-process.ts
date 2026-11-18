@@ -5,11 +5,33 @@ import { updateTag } from "next/cache"
 
 import { api } from "../api-client"
 
+/** Capa do processo (PJe). `null` apaga o valor; ausente não mexe. */
+export interface CapaDoProcesso {
+  judicial_class?: string | null
+  main_subject?: string | null
+  jurisdiction?: string | null
+  judging_body?: string | null
+  /** AAAA-MM-DD */
+  filed_at?: string | null
+  /** AAAA-MM-DD — última distribuição */
+  distribution_date?: string | null
+  amount?: number | null
+  tax_amount?: number | null
+  secrecy_level?: number | null
+  digital_court?: boolean | null
+  free_justice?: boolean | null
+  injunction?: boolean | null
+  priority?: string | null
+  judicial_position?: string | null
+  competence?: string | null
+}
+
 export interface UpdateProcessRequest {
   process_id: string
   customer_id: string
   number: string
   description: string
+  capa?: CapaDoProcesso
 }
 
 interface UpdateProcessResponse {
@@ -30,13 +52,14 @@ interface UpdateProcessResponse {
 export async function updateProcess({
   process_id,
   description,
+  capa,
 }: UpdateProcessRequest) {
   try {
     const result = await api
       .patch(`processes/${process_id}`, {
         // Número e cliente não vão: identificam o processo (e o acompanhamento
         // na Judit), e a API recusa a edição inteira (400) se vierem no corpo.
-        json: { description },
+        json: { description, ...capa },
       })
       .json<UpdateProcessResponse>()
 

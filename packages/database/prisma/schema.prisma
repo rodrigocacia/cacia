@@ -1168,6 +1168,31 @@ model Process {
   subjects        Json? @db.JsonB
   parties         Json? @db.JsonB
 
+  // Campos da capa do processo no PJe. A Judit não fornece estes; o
+  // advogado preenche em "Editar processo". Os de texto (classe, assunto,
+  // jurisdição, órgão julgador), quando preenchidos, prevalecem sobre o que a
+  // Judit devolve em classifications/subjects/city/courts.
+  judicialClass    String?   @map("judicial_class")
+  mainSubject      String?   @map("main_subject")
+  jurisdiction     String?
+  judgingBody      String?   @map("judging_body")
+  /// Autuação
+  filedAt          DateTime? @map("filed_at") @db.Date
+  taxAmount        Decimal?  @map("tax_amount") @db.Decimal(16, 2)
+  /// Juízo 100% digital
+  digitalCourt     Boolean?  @map("digital_court")
+  /// Tutela/liminar
+  injunction       Boolean?
+  /// Prioridade de tramitação — "Idoso(a)", "Pessoa com deficiência"...
+  priority         String?
+  judicialPosition String?   @map("judicial_position")
+  competence       String?
+
+  /// Campos que a Judit também preenche e que o advogado corrigiu à mão
+  /// (amount, freeJustice, secrecyLevel, distributionDate). O webhook não os
+  /// sobrescreve: a correção do advogado vale mais que a próxima consulta.
+  manualFields String[] @default([]) @map("manual_fields")
+
   lastActivityAt DateTime? @map("last_activity_at")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
