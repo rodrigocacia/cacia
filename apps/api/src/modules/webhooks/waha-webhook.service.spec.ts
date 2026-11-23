@@ -159,7 +159,7 @@ describe('WahaWebhookService', () => {
         mensagem({ _data: { Info: { PushName: 'Maria Souza' } } }),
       );
 
-      const dados = (criarLead.mock.calls[0][0] as { data: { name: string } })
+      const dados = (criarLead.mock.calls[0]![0] as { data: { name: string } })
         .data;
       expect(dados.name).toBe('Maria Souza');
     });
@@ -176,7 +176,7 @@ describe('WahaWebhookService', () => {
         expect(prisma.lead.updateMany).toHaveBeenCalled();
       });
       const { where, data } = vi.mocked(prisma.lead.updateMany).mock
-        .calls[0][0] as {
+        .calls[0]![0] as {
         where: { id: string; name: { in: string[] } };
         data: { name: string };
       };
@@ -194,7 +194,7 @@ describe('WahaWebhookService', () => {
         expect(prisma.chat.update).toHaveBeenCalled();
       });
       expect(obterFotoDoPerfil).toHaveBeenCalledOnce();
-      const { data } = vi.mocked(prisma.chat.update).mock.calls[0][0] as {
+      const { data } = vi.mocked(prisma.chat.update).mock.calls[0]![0] as {
         data: { contactPictureUrl: string };
       };
       expect(data.contactPictureUrl).toBe('https://pps.whatsapp.net/foto.jpg');

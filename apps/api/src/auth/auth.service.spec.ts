@@ -207,10 +207,10 @@ describe('AuthService', () => {
 
       await servico.solicitarCodigo(USUARIO.email);
 
-      const gravado = update.mock.calls[0][0].data.forgotCode as string;
+      const gravado = update.mock.calls[0]![0].data.forgotCode as string;
       expect(gravado).toMatch(/^\d{6}$/);
       expect(enviar).toHaveBeenCalledOnce();
-      const email = enviar.mock.calls[0][0];
+      const email = enviar.mock.calls[0]![0];
       expect(email.para.email).toBe(USUARIO.email);
       expect(email.texto).toContain(gravado);
       expect(email.html).toContain(gravado);
