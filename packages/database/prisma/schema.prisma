@@ -1249,13 +1249,16 @@ model Progress {
 // =============================================================================
 
 model Agent {
-  id       String      @id @default(uuid()) @db.Uuid
-  officeId String      @map("office_id") @db.Uuid
-  type     AgentType
-  name     String      @default("CacIA")
-  gender   AgentGender @default(WOMAN)
-  style    AgentStyle
-  greeting String
+  id           String      @id @default(uuid()) @db.Uuid
+  officeId     String      @map("office_id") @db.Uuid
+  type         AgentType
+  name         String      @default("CacIA")
+  gender       AgentGender @default(WOMAN)
+  style        AgentStyle
+  greeting     String
+  /// Orientações livres do escritório, somadas às regras fixas do prompt.
+  /// Não substituem as regras de segurança — vêm depois delas.
+  instructions String?
 
   createdAt DateTime  @default(now()) @map("created_at")
   updatedAt DateTime  @updatedAt @map("updated_at")
@@ -1284,6 +1287,11 @@ model Chat {
   status     ChatStatus @default(ACTIVE)
   userName   String?    @map("user_name")
   audioReply Boolean?   @map("audio_reply")
+
+  /// Foto de perfil do WhatsApp do contato. O link do WhatsApp expira em
+  /// alguns dias; `contactPictureAt` diz quando foi buscado, para renovar.
+  contactPictureUrl String?   @map("contact_picture_url")
+  contactPictureAt  DateTime? @map("contact_picture_at")
 
   /// Camada morna da memória: resumo rolante da conversa.
   ///
@@ -1597,6 +1605,9 @@ model Document {
   contentUrl        String?           @map("content_url")
   sizeBytes         Int?              @map("size_bytes")
   templateVariables Json?             @map("template_variables") @db.JsonB
+  /// Material de treinamento da IA: vale para o escritório inteiro, não para
+  /// um cliente. Indexado no Qdrant como `kind: knowledge`.
+  knowledgeBase     Boolean           @default(false) @map("knowledge_base")
 
   /// Preenchido quando os trechos do documento estão indexados no Qdrant
   vectorStatus       DocumentVectorStatus @default(PENDING) @map("vector_status")
@@ -1626,6 +1637,7 @@ model Document {
   @@index([officeId, processId])
   @@index([officeId, status])
   @@index([officeId, deletedAt])
+  @@index([officeId, knowledgeBase])
   @@map("documents")
 }
 
@@ -1697,8 +1709,18 @@ model Setting {
   id       String @id @default(uuid()) @db.Uuid
   officeId String @unique @map("office_id") @db.Uuid
 
+  /// Avisos por WhatsApp. Quem lê é o AvisosService (modules/avisos): um
+  /// campo aqui sem leitura lá é uma chave na tela que não faz nada.
+  ///
+  /// `n_w_c_*` vão para o lead/cliente; `n_w_a_*`, para o dono do escritório.
   notifyClientNewEvent      Boolean @default(true) @map("n_w_c_new_event")
   notifyClientUpdateProcess Boolean @default(true) @map("n_w_c_update_process")
+  /// Lembretes dos compromissos. Ligado por padrão: é o comportamento que já
+  /// existia antes de haver chave para ele.
+  notifyClientEventReminder Boolean @default(true) @map("n_w_c_event_reminder")
+  /// Remarcação e cancelamento. Desligado por padrão: é mensagem nova saindo
+  /// para o cliente, e o escritório decide se quer.
+  notifyClientEventChanged  Boolean @default(false) @map("n_w_c_event_changed")
 
   notifyLawyerNewLead         Boolean @default(true) @map("n_w_a_new_lead")
   notifyLawyerNewCustomer     Boolean @default(true) @map("n_w_a_new_customer")
@@ -1707,7 +1729,13 @@ model Setting {
   notifyLawyerNewDocument     Boolean @default(true) @map("n_w_a_new_document")
   notifyLawyerNewEvent        Boolean @default(true) @map("n_w_a_new_event")
   notifyLawyerUpdateProcess   Boolean @default(true) @map("n_w_a_update_process")
+  /// Sem envio por trás, por enquanto: não há aviso de sistema para mandar. Fica
+  /// fora da tela até haver.
   notifyLawyerUpdateSystem    Boolean @default(true) @map("n_w_a_update_system")
+  /// A IA passou a conversa para um atendente humano.
+  notifyLawyerHandoff         Boolean @default(true) @map("n_w_a_handoff")
+  /// Lembrete do compromisso para quem o criou.
+  notifyLawyerEventReminder   Boolean @default(true) @map("n_w_a_event_reminder")
 
   /// O agente pode mover o lead de etapa no funil.
   ///
@@ -1764,6 +1792,9 @@ model Connection {
   type     ConnectionType   @default(WHATSAPP)
   provider WhatsappProvider
   status   ConnectionStatus @default(PENDING)
+
+  /// Nome dado pelo escritório, para reconhecer o número na tela
+  name String?
 
   /// Quando o provedor é WAHA e o envio falha, cai para a Evolution
   fallbackEnabled Boolean @default(true) @map("fallback_enabled")

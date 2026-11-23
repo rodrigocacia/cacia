@@ -251,6 +251,70 @@ describe('escritórios e papéis (e2e)', () => {
     });
   });
 
+  describe('troca de papel', () => {
+    it('a listagem marca quem é o dono', async () => {
+      const resposta = await dono.api.get<{ id: string; isOwner: boolean }[]>(
+        '/offices/current/members',
+      );
+
+      const marcados = resposta.corpo.filter((m) => m.isOwner).map((m) => m.id);
+      expect(marcados).toEqual([dono.userId]);
+    });
+
+    it('USER não troca papel de ninguém', async () => {
+      const resposta = await membro.api.patch(
+        `/offices/current/members/${membro.userId}`,
+        { role: 'ADMIN' },
+      );
+
+      expect(resposta.status).toBe(403);
+    });
+
+    it('o dono não pode ser rebaixado', async () => {
+      const resposta = await dono.api.patch(
+        `/offices/current/members/${dono.userId}`,
+        { role: 'USER' },
+      );
+
+      expect(resposta.status).toBe(400);
+    });
+
+    it('ADMIN promove, e o novo papel vale na hora', async () => {
+      const promocao = await dono.api.patch(
+        `/offices/current/members/${membro.userId}`,
+        { role: 'ADMIN' },
+      );
+      expect(promocao.status).toBe(200);
+
+      const agora = await membro.api.patch('/offices/current', {
+        name: 'Silva, Souza & Associados',
+      });
+      expect(agora.status).toBe(200);
+    });
+
+    it('ADMIN rebaixa de volta, e o acesso de admin cessa', async () => {
+      const rebaixa = await dono.api.patch(
+        `/offices/current/members/${membro.userId}`,
+        { role: 'USER' },
+      );
+      expect(rebaixa.status).toBe(200);
+
+      const agora = await membro.api.patch('/offices/current', {
+        name: 'Nome trocado por quem não podia',
+      });
+      expect(agora.status).toBe(403);
+    });
+
+    it('papel inexistente é recusado', async () => {
+      const resposta = await dono.api.patch(
+        `/offices/current/members/${membro.userId}`,
+        { role: 'SUPERADMIN' },
+      );
+
+      expect(resposta.status).toBe(400);
+    });
+  });
+
   describe('remoção de membro', () => {
     it('ADMIN remove e o acesso cessa na hora', async () => {
       const remocao = await dono.api.delete(

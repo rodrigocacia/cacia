@@ -11,6 +11,7 @@ import { prepararEscritorio } from './preparar-escritorio';
 import type { CriarEscritorioDto } from './dto/criar-escritorio.dto';
 import type { AtualizarEscritorioDto } from './dto/atualizar-escritorio.dto';
 import type { AdicionarMembroDto } from './dto/adicionar-membro.dto';
+import type { AlterarPapelDto } from './dto/alterar-papel.dto';
 
 const CAMPOS_PUBLICOS = {
   id: true,
@@ -151,23 +152,85 @@ export class OfficesService {
   }
 
   async listarMembros(officeId: string) {
-    const membros = await this.prisma.officeMember.findMany({
-      where: { officeId, user: { deletedAt: null } },
-      select: {
-        role: true,
-        createdAt: true,
-        user: {
-          select: { id: true, name: true, email: true, avatar: true },
+    const [escritorio, membros] = await Promise.all([
+      this.prisma.office.findUnique({
+        where: { id: officeId },
+        select: { ownerId: true },
+      }),
+      this.prisma.officeMember.findMany({
+        where: { officeId, user: { deletedAt: null } },
+        select: {
+          role: true,
+          createdAt: true,
+          user: {
+            select: { id: true, name: true, email: true, avatar: true },
+          },
         },
-      },
-      orderBy: { createdAt: 'asc' },
-    });
+        orderBy: { createdAt: 'asc' },
+      }),
+    ]);
 
     return membros.map((m) => ({
       ...m.user,
       role: m.role,
       memberSince: m.createdAt,
+      // A tela precisa saber: o dono não pode ser removido nem rebaixado
+      isOwner: m.user.id === escritorio?.ownerId,
     }));
+  }
+
+  /**
+   * Troca o papel de um membro.
+   *
+   * Duas travas, as mesmas da remoção: o dono é sempre administrador, e o
+   * escritório nunca fica sem administrador — senão ninguém conseguiria
+   * mais gerir a equipe nem o treinamento da IA.
+   *
+   * O papel é lido do banco a cada requisição (TenantGuard), então a mudança
+   * vale na próxima chamada da pessoa, sem novo login.
+   */
+  async alterarPapel(officeId: string, userId: string, dto: AlterarPapelDto) {
+    const [escritorio, vinculo] = await Promise.all([
+      this.prisma.office.findUniqueOrThrow({
+        where: { id: officeId },
+        select: { ownerId: true },
+      }),
+      this.prisma.officeMember.findUnique({
+        where: { userId_officeId: { userId, officeId } },
+        select: { id: true, role: true },
+      }),
+    ]);
+
+    if (!vinculo) {
+      throw new NotFoundException('Este usuário não é membro do escritório');
+    }
+
+    if (vinculo.role === dto.role) return { userId, role: dto.role };
+
+    if (escritorio.ownerId === userId && dto.role !== Role.ADMIN) {
+      throw new BadRequestException(
+        'O dono do escritório é sempre administrador',
+      );
+    }
+
+    if (vinculo.role === Role.ADMIN) {
+      const administradores = await this.prisma.officeMember.count({
+        where: { officeId, role: Role.ADMIN },
+      });
+
+      if (administradores <= 1) {
+        throw new BadRequestException(
+          'O escritório precisa de ao menos um administrador',
+        );
+      }
+    }
+
+    await this.prisma.officeMember.update({
+      where: { id: vinculo.id },
+      data: { role: dto.role },
+    });
+
+    return { userId, role: dto.role };
   }
 
   async adicionarMembro(officeId: string, dto: AdicionarMembroDto) {

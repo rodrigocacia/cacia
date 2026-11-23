@@ -4,6 +4,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '@/infra/prisma/prisma.service';
+import { AvisosService } from '@/modules/avisos/avisos.service';
+import { paraEquipe } from '@/modules/avisos/textos';
 import { janela, montarPaginacao } from '@/common/dto/paginacao.dto';
 import type {
   AtualizarClienteDto,
@@ -62,7 +64,10 @@ function alternativasDeBusca(termo: string) {
 
 @Injectable()
 export class CustomersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly avisos: AvisosService,
+  ) {}
 
   async listar(officeId: string, dto: ListarClientesDto) {
     const where = {
@@ -101,7 +106,7 @@ export class CustomersService {
     return cliente;
   }
 
-  async criar(officeId: string, dto: CriarClienteDto) {
+  async criar(officeId: string, dto: CriarClienteDto, autorId?: string) {
     // A unicidade (escritório, documento) ignora a exclusão lógica, de
     // propósito. Então a busca também não pode filtrar `deletedAt`: antes, um
     // CPF de cliente excluído passava pela checagem e morria no índice com 500.
@@ -140,7 +145,7 @@ export class CustomersService {
       });
     }
 
-    return this.prisma.customer.create({
+    const cliente = await this.prisma.customer.create({
       data: {
         ...dados,
         officeId,
@@ -153,6 +158,18 @@ export class CustomersService {
       },
       select: CAMPOS,
     });
+
+    await this.avisos.avisarEquipe({
+      officeId,
+      chave: 'notifyLawyerNewCustomer',
+      autorId,
+      texto: paraEquipe.novoCliente({
+        nome: cliente.name,
+        remotejid: cliente.remotejid,
+      }),
+    });
+
+    return cliente;
   }
 
   async atualizar(officeId: string, id: string, dto: AtualizarClienteDto) {

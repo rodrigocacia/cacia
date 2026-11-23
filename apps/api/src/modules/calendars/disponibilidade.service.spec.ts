@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaService } from '@/infra/prisma/prisma.service';
 import { DisponibilidadeService } from './disponibilidade.service';
 
@@ -71,6 +71,27 @@ function emSaoPaulo(data: Date): string {
 }
 
 describe('horários livres', () => {
+  // Relógio fixo antes da segunda-feira dos testes: sem isso, com o filtro de
+  // horário passado, a data de exemplo envelheceria e os testes quebrariam.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-09-10T12:00:00Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('no próprio dia, não oferece horário que já passou', async () => {
+    // 10h30 em São Paulo: das 9h, 10h e 11h, só sobra o das 11h
+    vi.setSystemTime(new Date('2026-09-14T13:30:00Z'));
+    const { servico } = montar({ dia: MANHA });
+
+    const { slots } = await servico.doDia(ESCRITORIO, AGENDA, SEGUNDA, 60);
+
+    expect(slots.map((h) => emSaoPaulo(h.inicio))).toEqual(['11:00']);
+  });
+
   it('gera os horários do turno configurado, no fuso do escritório', async () => {
     const { servico } = montar({ dia: MANHA });
 

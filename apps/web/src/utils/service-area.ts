@@ -20,6 +20,7 @@ export const serviceArea: Record<string, string> = {
   labor: "Trabalhista",
   military: "Militar",
   notarial: "Notarial",
+  social_security: "Previdenciário",
   real_estate: "Imobiliário",
   tax: "Tributário",
   other: "Outro",

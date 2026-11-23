@@ -47,7 +47,7 @@ export function Form({ qrCode }: FormProps) {
 
       {typeConnection === "OFICIAL" && <FormOficialApi />}
       {typeConnection === "EVOLUTION" && <FormEvolutionApi qrCode={qrCode} />}
-      {typeConnection === "WAHA" && <FormWaha qrCode={qrCode} />}
+      {typeConnection === "WAHA" && <FormWaha />}
 
       <RodapeDoPasso>
         <BotaoVoltar onClick={() => prevStep()} />

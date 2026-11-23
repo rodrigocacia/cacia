@@ -4,6 +4,7 @@ import { AuthService } from './auth.service';
 import type { SenhaService } from './senha.service';
 import type { PrismaService } from '@/infra/prisma/prisma.service';
 import type { JwtService } from '@nestjs/jwt';
+import type { BrevoService } from '@/integrations/brevo/brevo.service';
 
 const USUARIO = {
   id: 'aaaaaaaa-0000-0000-0000-000000000001',
@@ -35,8 +36,9 @@ function montar(opcoes: {
     avatar: null,
   });
 
+  const update = vi.fn();
   const prisma = {
-    user: { findFirst, findUnique, create, update: vi.fn() },
+    user: { findFirst, findUnique, create, update },
   } as unknown as PrismaService;
 
   const conferir = vi.fn().mockResolvedValue(opcoes.senhaConfere ?? false);
@@ -49,9 +51,14 @@ function montar(opcoes: {
     sign: vi.fn().mockReturnValue('token-jwt'),
   } as unknown as JwtService;
 
+  const enviar = vi.fn().mockResolvedValue(undefined);
+  const brevo = { enviar } as unknown as BrevoService;
+
   return {
-    servico: new AuthService(prisma, jwt, senha),
+    servico: new AuthService(prisma, jwt, senha, brevo),
     findFirst,
+    update,
+    enviar,
     findUnique,
     create,
     conferir,
@@ -190,6 +197,39 @@ describe('AuthService', () => {
       // Sem erro: a resposta é a mesma para e-mail cadastrado ou não
       await expect(
         servico.solicitarCodigo('ninguem@cacia.ai'),
+      ).resolves.toBeUndefined();
+    });
+
+    it('envia por e-mail o mesmo código que grava', async () => {
+      const { servico, update, enviar } = montar({
+        usuarioEncontrado: USUARIO,
+      });
+
+      await servico.solicitarCodigo(USUARIO.email);
+
+      const gravado = update.mock.calls[0][0].data.forgotCode as string;
+      expect(gravado).toMatch(/^\d{6}$/);
+      expect(enviar).toHaveBeenCalledOnce();
+      const email = enviar.mock.calls[0][0];
+      expect(email.para.email).toBe(USUARIO.email);
+      expect(email.texto).toContain(gravado);
+      expect(email.html).toContain(gravado);
+    });
+
+    it('não envia e-mail quando a conta não existe', async () => {
+      const { servico, enviar } = montar({ usuarioEncontrado: null });
+
+      await servico.solicitarCodigo('ninguem@cacia.ai');
+
+      expect(enviar).not.toHaveBeenCalled();
+    });
+
+    it('responde normalmente mesmo se a Brevo falhar', async () => {
+      const { servico, enviar } = montar({ usuarioEncontrado: USUARIO });
+      enviar.mockRejectedValue(new Error('Brevo -> 500'));
+
+      await expect(
+        servico.solicitarCodigo(USUARIO.email),
       ).resolves.toBeUndefined();
     });
 

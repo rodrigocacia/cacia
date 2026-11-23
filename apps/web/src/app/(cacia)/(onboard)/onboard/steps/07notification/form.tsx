@@ -9,7 +9,8 @@ import {
   RodapeDoPasso,
   SecaoDoPasso,
 } from "../components/partes"
-import { CardNotification } from "@/app/(cacia)/(with-sidebar)/setting/(custom-sidebar)/notifications/components/card-notification"
+import { GruposDeAvisos } from "@/app/(cacia)/(with-sidebar)/setting/(custom-sidebar)/notifications/components/grupos-de-avisos"
+import { CHAVES_DE_AVISO } from "@/constants/avisos"
 import { updateSetting } from "@/http/setting/update-setting"
 import { SubmitHandler, useForm } from "react-hook-form"
 import { SettinFormData, settingFormSchema } from "@/schemas/setting"
@@ -55,18 +56,14 @@ export function Form() {
   })
 
   useEffect(() => {
-    if (settings.length > 0) {
-      reset({
-        n_w_c_new_event: settings[0]?.n_w_c_new_event ?? false,
-        n_w_c_update_process: settings[0]?.n_w_c_update_process ?? false,
-        n_w_a_new_lead: settings[0]?.n_w_a_new_lead ?? false,
-        n_w_a_new_mark_lead: settings[0]?.n_w_a_new_mark_lead ?? false,
-        n_w_a_new_mark_customer: settings[0]?.n_w_a_new_mark_customer ?? false,
-        n_w_a_new_event: settings[0]?.n_w_a_new_event ?? false,
-        n_w_a_update_process: settings[0]?.n_w_a_update_process ?? false,
-        n_w_a_update_system: settings[0]?.n_w_a_update_system ?? false,
-      })
-    }
+    const atual = settings[0]
+    if (!atual) return
+
+    reset(
+      Object.fromEntries(
+        CHAVES_DE_AVISO.map((chave) => [chave, atual[chave] ?? false])
+      ) as SettinFormData
+    )
   }, [reset, settings])
 
   if (isLoading) {
@@ -75,32 +72,7 @@ export function Form() {
 
   const onSubmit: SubmitHandler<SettinFormData> = async (data) => {
     try {
-      const {
-        n_w_c_new_event,
-        n_w_c_update_process,
-        n_w_a_new_lead,
-        n_w_a_new_mark_lead,
-        n_w_a_new_mark_customer,
-        n_w_a_new_event,
-        n_w_a_update_process,
-        n_w_a_update_system,
-      } = data
-
-      const credentials = {
-        n_w_c_new_event,
-        n_w_c_update_process,
-        n_w_a_new_lead,
-        n_w_a_new_mark_lead,
-        n_w_a_new_mark_customer,
-        n_w_a_new_event,
-        n_w_a_update_process,
-        n_w_a_update_system,
-      }
-
-      const result = await updateSetting({
-        setting_id: settings[0]._id,
-        ...credentials,
-      })
+      const result = await updateSetting(data)
 
       if (!result.success) {
         setHasError(true)
@@ -149,62 +121,8 @@ export function Form() {
         </p>
       )}
 
-      <h3 className="rotulo mt-7">Para clientes</h3>
-
-      <div className="mt-3 flex flex-col rounded-[14px] border border-filete bg-white px-5 py-4">
-        <CardNotification
-          name="n_w_c_new_event"
-          control={control}
-          title="Novo evento"
-          description="Envie alertas de novos eventos do cliente."
-        />
-        <CardNotification
-          name="n_w_c_update_process"
-          control={control}
-          title="Atualização processual"
-          description="Avise sobre novidades no processo."
-        />
-      </div>
-
-      <h3 className="rotulo mt-7">Para administradores</h3>
-
-      <div className="mt-3 flex flex-col rounded-[14px] border border-filete bg-white px-5 py-4">
-        <CardNotification
-          name="n_w_a_new_lead"
-          control={control}
-          title="Novo atendimento de lead"
-          description="Receba alertas de novos leads."
-        />
-        <CardNotification
-          name="n_w_a_new_mark_lead"
-          control={control}
-          title="Novo feedback de lead"
-          description="Receba feedbacks coletados."
-        />
-        <CardNotification
-          name="n_w_a_new_mark_customer"
-          control={control}
-          title="Novo feedback de cliente"
-          description="Receba feedbacks coletados."
-        />
-        <CardNotification
-          name="n_w_a_new_event"
-          control={control}
-          title="Novo evento"
-          description="Receba alertas de novos eventos"
-        />
-        <CardNotification
-          name="n_w_a_update_process"
-          control={control}
-          title="Atualização processual"
-          description="Avise sobre novidades no processo."
-        />
-        <CardNotification
-          name="n_w_a_update_system"
-          control={control}
-          title="Atualizações do sistema"
-          description="Saiba sobre melhorias da plataforma."
-        />
+      <div className="mt-7">
+        <GruposDeAvisos control={control} emCaixas />
       </div>
 
       <RodapeDoPasso>

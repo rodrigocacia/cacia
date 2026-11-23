@@ -3,6 +3,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { IaModule } from '@/ai/ia.module';
 import { StorageModule } from '@/infra/storage/storage.module';
 import { IntegracoesModule } from '@/integrations/integracoes.module';
+import { AvisosModule } from '@/modules/avisos/avisos.module';
 import { ChatsModule } from '@/modules/chats/chats.module';
 import { DocumentsModule } from '@/modules/documents/documents.module';
 import { ProcessesModule } from '@/modules/processes/processes.module';
@@ -36,6 +37,7 @@ import { LembretesTarefa } from './tarefas/lembretes.tarefa';
     IntegracoesModule,
     RemindersModule,
     ChatsModule,
+    AvisosModule,
     IaModule,
     DocumentsModule,
     ProcessesModule,

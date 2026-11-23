@@ -5,6 +5,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { LeadSource, LeadStatus, Prisma, StageKind } from '@cacia/database';
+import { AvisosService } from '@/modules/avisos/avisos.service';
+import { paraEquipe } from '@/modules/avisos/textos';
 import { PrismaService } from '@/infra/prisma/prisma.service';
 import { janela, montarPaginacao } from '@/common/dto/paginacao.dto';
 import { PipelinesService } from '../pipelines/pipelines.service';
@@ -81,6 +83,7 @@ export class LeadsService {
     private readonly prisma: PrismaService,
     private readonly pipelines: PipelinesService,
     private readonly tags: TagsService,
+    private readonly avisos: AvisosService,
   ) {}
 
   async listar(officeId: string, dto: ListarLeadsDto) {
@@ -425,7 +428,10 @@ export class LeadsService {
       orderBy: { position: 'asc' },
     });
 
-    return this.prisma.$transaction(async (tx) => {
+    // `as`: atribuída dentro da transação, que o TS não acompanha
+    let clienteNovo = null as { name: string; remotejid: string } | null;
+
+    const convertido = await this.prisma.$transaction(async (tx) => {
       let customerId = dto.customerId;
 
       if (customerId) {
@@ -456,9 +462,10 @@ export class LeadsService {
               addresses: { create: dto.addresses },
             }),
           },
-          select: { id: true },
+          select: { id: true, name: true, remotejid: true },
         });
         customerId = novo.id;
+        clienteNovo = novo;
       }
 
       const agora = new Date();
@@ -499,6 +506,20 @@ export class LeadsService {
 
       return achatarEtiquetas(atualizado);
     });
+
+    // Converter para um cliente que já existia não é cliente novo
+    if (clienteNovo) {
+      const { name, remotejid } = clienteNovo;
+
+      await this.avisos.avisarEquipe({
+        officeId,
+        chave: 'notifyLawyerNewCustomer',
+        autorId: autorId ?? undefined,
+        texto: paraEquipe.novoCliente({ nome: name, remotejid }),
+      });
+    }
+
+    return convertido;
   }
 
   async remover(officeId: string, id: string): Promise<void> {

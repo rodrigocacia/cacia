@@ -1,13 +1,16 @@
-import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
+import { Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
-import type { Job, Queue } from 'bullmq';
-import { MessageType, WhatsappProvider } from '@cacia/database';
+import type { Job } from 'bullmq';
+import { ReminderStatus } from '@cacia/database';
 import { PrismaService } from '@/infra/prisma/prisma.service';
+import { AvisosService } from '@/modules/avisos/avisos.service';
+import { textoDoLembrete } from '@/modules/avisos/textos';
 import { RemindersService } from '@/modules/reminders/reminders.service';
-import { FILA, type JobEnvioWhatsapp, type JobLembrete } from '../filas/filas';
+import { FILA, type JobLembrete } from '../filas/filas';
 
 /**
- * Envia um lembrete pelo WhatsApp.
+ * Envia um lembrete pelo WhatsApp: para o contato do compromisso e para quem
+ * o criou, cada um governado pela sua chave nas configurações.
  *
  * A ordem aqui é deliberada e corrige a falha do sistema anterior:
  * reserva primeiro, envia depois, confirma por último. Se o processo cair no
@@ -20,8 +23,7 @@ export class LembretesProcessor extends WorkerHost {
   constructor(
     private readonly prisma: PrismaService,
     private readonly reminders: RemindersService,
-    @InjectQueue(FILA.ENVIO_WHATSAPP)
-    private readonly envio: Queue<JobEnvioWhatsapp>,
+    private readonly avisos: AvisosService,
   ) {
     super();
   }
@@ -39,24 +41,78 @@ export class LembretesProcessor extends WorkerHost {
     }
 
     try {
-      const destino = await this.montarDestino(reminderId);
+      const lembrete = await this.prisma.reminder.findUnique({
+        where: { id: reminderId },
+        select: {
+          officeId: true,
+          userId: true,
+          leadId: true,
+          customerId: true,
+          title: true,
+          description: true,
+          event: { select: { title: true, startTime: true } },
+        },
+      });
 
-      if (!destino) {
-        // Sem destinatário não há o que reenviar; falhar de vez evita o
-        // lembrete circular entre tentativas para sempre.
-        await this.reminders.marcarFalha(
-          reminderId,
-          2,
-          'Lembrete sem contato com WhatsApp associado',
-        );
+      if (!lembrete) {
+        await this.reminders.marcarFalha(reminderId, 2, 'Lembrete não encontrado');
         return { enviado: false };
       }
 
-      await this.envio.add('enviar', destino, {
-        attempts: 3,
-        backoff: { type: 'exponential', delay: 5000 },
-        removeOnComplete: true,
-      });
+      const temContato = Boolean(lembrete.leadId || lembrete.customerId);
+
+      const [contatoLigado, equipeLigada] = await Promise.all([
+        temContato
+          ? this.avisos.ligado(lembrete.officeId, 'notifyClientEventReminder')
+          : Promise.resolve(false),
+        this.avisos.ligado(lembrete.officeId, 'notifyLawyerEventReminder'),
+      ]);
+
+      // Ninguém para avisar por decisão do escritório: não é falha, e tentar
+      // de novo daria o mesmo resultado.
+      if (!contatoLigado && !equipeLigada) {
+        await this.prisma.reminder.update({
+          where: { id: reminderId },
+          data: {
+            status: ReminderStatus.CANCELLED,
+            errorMessage: 'Avisos de lembrete desligados nas configurações',
+          },
+        });
+        return { enviado: false };
+      }
+
+      const texto = textoDoLembrete(lembrete);
+
+      const [foiAoContato, foiAEquipe] = await Promise.all([
+        contatoLigado
+          ? this.avisos.avisarContato({
+              officeId: lembrete.officeId,
+              chave: 'notifyClientEventReminder',
+              leadId: lembrete.leadId,
+              customerId: lembrete.customerId,
+              texto,
+            })
+          : Promise.resolve(false),
+        equipeLigada
+          ? this.avisos.avisarEquipe({
+              officeId: lembrete.officeId,
+              chave: 'notifyLawyerEventReminder',
+              userId: lembrete.userId,
+              texto,
+            })
+          : Promise.resolve(false),
+      ]);
+
+      if (!foiAoContato && !foiAEquipe) {
+        // WhatsApp desconectado ou destinatário sem número: pode resolver até
+        // a próxima tentativa, então volta para a fila de tentativas.
+        await this.reminders.marcarFalha(
+          reminderId,
+          tentativaAtual,
+          'Nenhum destinatário alcançável: WhatsApp desconectado ou sem telefone',
+        );
+        return { enviado: false };
+      }
 
       await this.reminders.marcarEnviado(reminderId);
 
@@ -69,68 +125,5 @@ export class LembretesProcessor extends WorkerHost {
       );
       throw erro;
     }
-  }
-
-  private async montarDestino(
-    reminderId: string,
-  ): Promise<JobEnvioWhatsapp | null> {
-    const lembrete = await this.prisma.reminder.findUnique({
-      where: { id: reminderId },
-      select: {
-        officeId: true,
-        title: true,
-        description: true,
-        event: { select: { title: true, startTime: true } },
-        customer: { select: { remotejid: true } },
-        lead: { select: { remotejid: true } },
-      },
-    });
-
-    if (!lembrete) return null;
-
-    const para =
-      lembrete.customer?.remotejid ?? lembrete.lead?.remotejid ?? null;
-
-    if (!para) return null;
-
-    const conexao = await this.prisma.connection.findFirst({
-      where: {
-        officeId: lembrete.officeId,
-        provider: WhatsappProvider.WAHA,
-        deletedAt: null,
-      },
-      select: { id: true },
-    });
-
-    if (!conexao) return null;
-
-    return {
-      officeId: lembrete.officeId,
-      connectionId: conexao.id,
-      para,
-      tipo: MessageType.TEXT,
-      texto: this.montarTexto(lembrete),
-    };
-  }
-
-  private montarTexto(lembrete: {
-    title: string;
-    description: string | null;
-    event: { title: string; startTime: Date } | null;
-  }): string {
-    const linhas = [`🔔 *${lembrete.title}*`];
-
-    if (lembrete.event) {
-      const quando = lembrete.event.startTime.toLocaleString('pt-BR', {
-        dateStyle: 'short',
-        timeStyle: 'short',
-        timeZone: 'America/Sao_Paulo',
-      });
-      linhas.push(`\n📅 ${quando}`);
-    }
-
-    if (lembrete.description) linhas.push(`\n${lembrete.description}`);
-
-    return linhas.join('\n');
   }
 }

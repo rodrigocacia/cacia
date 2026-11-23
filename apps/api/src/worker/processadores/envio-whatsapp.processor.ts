@@ -2,6 +2,7 @@ import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
 import { MessageStatus, MessageType, WhatsappProvider } from '@cacia/database';
+import { ehEnderecoDeTransmissao } from '@/common/whatsapp/endereco-de-transmissao';
 import { PrismaService } from '@/infra/prisma/prisma.service';
 import { StorageService } from '@/infra/storage/storage.service';
 import { idDaResposta } from '@/modules/chats/id-do-whatsapp';
@@ -31,6 +32,23 @@ export class EnvioWhatsappProcessor extends WorkerHost {
   }
 
   async process(job: Job<JobEnvioWhatsapp>): Promise<{ enviadoPor: string }> {
+    // Enviar para `status@broadcast` publica no status do escritório. Não é
+    // falha passageira: marca a mensagem como falha e não tenta de novo, nem
+    // pelo fallback.
+    if (ehEnderecoDeTransmissao(job.data.para)) {
+      this.logger.error(
+        `Envio bloqueado para ${job.data.para} (status, lista de transmissão ou canal)`,
+        { connectionId: job.data.connectionId, chatId: job.data.chatId },
+      );
+      if (job.data.messageId) {
+        await this.prisma.message.updateMany({
+          where: { id: job.data.messageId, officeId: job.data.officeId },
+          data: { status: MessageStatus.FAILED },
+        });
+      }
+      return { enviadoPor: 'bloqueado' };
+    }
+
     const dados = await this.comLinkDoArquivo(job.data);
 
     const conexao = await this.prisma.connection.findFirst({

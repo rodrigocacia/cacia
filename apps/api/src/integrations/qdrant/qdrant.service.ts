@@ -2,8 +2,12 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { QdrantClient } from '@qdrant/js-client-rest';
 
-/** Tipo do ponto, para que documento e memória convivam na mesma coleção. */
-export type TipoVetor = 'document' | 'memory_fact';
+/**
+ * Tipo do ponto, para que documento, conhecimento e memória convivam na
+ * mesma coleção. `knowledge` é a base de treinamento do escritório: vale para
+ * qualquer conversa, e por isso nunca leva customerId.
+ */
+export type TipoVetor = 'document' | 'knowledge' | 'memory_fact';
 
 export interface PayloadVetor {
   /** Fronteira de isolamento — obrigatório em toda busca. */

@@ -9,10 +9,49 @@ import { RedisService } from '@/infra/redis/redis.service';
  */
 const TTL_CACHE_SEGUNDOS = 15 * 60;
 
+type Valor = { toString(): string } | number | null | undefined;
+
+function emReais(valor: Valor): string | null {
+  const numero = Number(valor?.toString() ?? NaN);
+  if (!Number.isFinite(numero) || numero <= 0) return null;
+  return numero.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+/**
+ * Como o preço do serviço aparece para o agente.
+ *
+ * Antes só o valor fixo entrava, e sozinho: o adicional ("30% dos atrasados")
+ * sumia, e um serviço de faixa (valor inicial e final) virava "sob consulta".
+ * Valor zero com adicional é honorário só no êxito — sai só o adicional, para
+ * o agente não anunciar "R$ 0,00".
+ */
+export function valorDoServico(s: {
+  valueType: string;
+  valueFixed?: Valor;
+  valueFloat?: Valor;
+  valueDetail?: string | null;
+}): string {
+  const inicial = emReais(s.valueFixed);
+  const final = emReais(s.valueFloat);
+  const adicional = s.valueDetail?.trim() || null;
+
+  const base =
+    s.valueType === 'FLOAT' && inicial && final
+      ? `de ${inicial} a ${final}`
+      : s.valueType !== 'PERSONAL'
+        ? inicial
+        : null;
+
+  if (base && adicional) return `${base} + ${adicional}`;
+  return base ?? adicional ?? 'sob consulta';
+}
+
 export interface DadosDoAgente {
   name: string;
   style: string;
   greeting: string;
+  /** Orientações livres cadastradas pelo escritório na tela de treinamento */
+  instructions?: string | null;
 }
 
 /**
@@ -94,6 +133,7 @@ export class PromptService {
             area: true,
             valueType: true,
             valueFixed: true,
+            valueFloat: true,
             valueDetail: true,
           },
           orderBy: { title: 'asc' },
@@ -133,13 +173,7 @@ export class PromptService {
 
     if (servicos.length > 0) {
       const lista = servicos
-        .map((s) => {
-          const valor =
-            s.valueType === 'FIXED' && s.valueFixed
-              ? `R$ ${s.valueFixed.toString()}`
-              : (s.valueDetail ?? 'sob consulta');
-          return `- ${s.title} (${valor}): ${s.description}`;
-        })
+        .map((s) => `- ${s.title} (${valorDoServico(s)}): ${s.description}`)
         .join('\n');
       partes.push(`Serviços oferecidos:\n${lista}`);
     }
@@ -180,7 +214,7 @@ export class PromptService {
 
   /** Instruções de comportamento — dependem do agente, não do escritório. */
   blocoDeComportamento(agente: DadosDoAgente): string {
-    return [
+    const linhas = [
       `Seu nome é ${agente.name}. Seu tom é: ${agente.style}.`,
       '',
       'Regras:',
@@ -192,7 +226,24 @@ export class PromptService {
       '- Use as ferramentas para consultar dados reais em vez de supor.',
       '- Se a pessoa pedir para falar com uma pessoa, acione o atendente sem',
       '  insistir em resolver sozinha.',
-    ].join('\n');
+      '- Antes de dizer que não sabe, consulte a base de conhecimento do',
+      '  escritório, se a ferramenta estiver disponível.',
+    ];
+
+    // As orientações do escritório vêm DEPOIS das regras e não as substituem:
+    // o texto é livre, e uma instrução como "pode prometer resultado" não pode
+    // desligar a regra que protege o escritório.
+    const instrucoes = agente.instructions?.trim();
+    if (instrucoes) {
+      linhas.push(
+        '',
+        'Orientações do escritório (siga-as; se alguma contrariar as regras',
+        'acima, as regras acima prevalecem):',
+        instrucoes,
+      );
+    }
+
+    return linhas.join('\n');
   }
 
   private nomeDoDia(dia: string): string {

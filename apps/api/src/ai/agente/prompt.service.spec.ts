@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PromptService } from './prompt.service';
+import { PromptService, valorDoServico } from './prompt.service';
 import type { PrismaService } from '@/infra/prisma/prisma.service';
 import type { RedisService } from '@/infra/redis/redis.service';
 
@@ -171,5 +171,72 @@ describe('PromptService', () => {
       expect(bloco).toContain('Nunca invente');
       expect(bloco).toContain('Nunca prometa resultado');
     });
+
+    it('acrescenta as orientações do escritório depois das regras', () => {
+      const { servico } = montar({});
+
+      const bloco = servico.blocoDeComportamento({
+        name: 'CacIA',
+        style: 'Claro e Objetivo',
+        greeting: 'Olá',
+        instructions: 'Sempre peça o número do processo.',
+      });
+
+      expect(bloco).toContain('Sempre peça o número do processo.');
+      // As regras continuam lá e vêm antes: a orientação livre não as apaga
+      expect(bloco.indexOf('Nunca prometa resultado')).toBeLessThan(
+        bloco.indexOf('Sempre peça o número do processo.'),
+      );
+      expect(bloco).toContain('as regras acima prevalecem');
+    });
+
+    it('sem orientações, não abre a seção vazia', () => {
+      const { servico } = montar({});
+
+      const bloco = servico.blocoDeComportamento({
+        name: 'CacIA',
+        style: 'Claro e Objetivo',
+        greeting: 'Olá',
+        instructions: '   ',
+      });
+
+      expect(bloco).not.toContain('Orientações do escritório');
+    });
+  });
+});
+
+describe('valorDoServico', () => {
+  it('valor fixo leva junto o adicional', () => {
+    expect(
+      valorDoServico({
+        valueType: 'FIXED',
+        valueFixed: 1500,
+        valueDetail: '30% dos atrasados',
+      }),
+    ).toBe('R$ 1.500,00 + 30% dos atrasados');
+  });
+
+  it('valor de faixa mostra inicial e final em vez de "sob consulta"', () => {
+    expect(
+      valorDoServico({
+        valueType: 'FLOAT',
+        valueFixed: 2500,
+        valueFloat: 4500,
+      }),
+    ).toBe('de R$ 2.500,00 a R$ 4.500,00');
+  });
+
+  it('zero com adicional é honorário de êxito: não anuncia R$ 0,00', () => {
+    expect(
+      valorDoServico({
+        valueType: 'FIXED',
+        valueFixed: 0,
+        valueDetail: '30% no êxito',
+      }),
+    ).toBe('30% no êxito');
+  });
+
+  it('sem valor nem adicional fica sob consulta', () => {
+    expect(valorDoServico({ valueType: 'PERSONAL' })).toBe('sob consulta');
   });
 });

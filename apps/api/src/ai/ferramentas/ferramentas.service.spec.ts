@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { dubleDeAvisos } from '@/modules/avisos/avisos.duble';
 import type { PrismaService } from '@/infra/prisma/prisma.service';
 import type { LeadsService } from '@/modules/leads/leads.service';
 import type { TagsService } from '@/modules/tags/tags.service';
@@ -43,6 +44,8 @@ function montar(
     permissoes?: { aiCanMoveLeadStage: boolean; aiCanTagLead: boolean };
     etapas?: Array<{ id: string; name: string }>;
     etiquetas?: Array<{ id: string; name: string }>;
+    /** Materiais de treinamento já indexados no escritório */
+    conhecimentos?: number;
   } = {},
 ) {
   const processoFindMany = vi.fn().mockResolvedValue(retornos.processos ?? []);
@@ -56,6 +59,7 @@ function montar(
     );
   const etapaFindMany = vi.fn().mockResolvedValue(retornos.etapas ?? []);
   const etiquetaFindMany = vi.fn().mockResolvedValue(retornos.etiquetas ?? []);
+  const documentoCount = vi.fn().mockResolvedValue(retornos.conhecimentos ?? 0);
 
   const prisma = {
     process: { findMany: processoFindMany },
@@ -66,18 +70,28 @@ function montar(
     lead: { findFirst: vi.fn().mockResolvedValue({ pipelineId: 'funil-1' }) },
     pipelineStage: { findMany: etapaFindMany },
     tag: { findMany: etiquetaFindMany },
+    document: { count: documentoCount },
   } as unknown as PrismaService;
 
   const buscar = vi.fn().mockResolvedValue(retornos.trechos ?? []);
-  const rag = { buscar } as unknown as RagService;
+  const buscarConhecimento = vi.fn().mockResolvedValue(retornos.trechos ?? []);
+  const rag = { buscar, buscarConhecimento } as unknown as RagService;
 
   const moverEtapa = vi.fn().mockResolvedValue({ id: 'lead-1' });
   const definirEtiquetas = vi.fn().mockResolvedValue({ id: 'lead-1' });
   const leads = { moverEtapa, definirEtiquetas } as unknown as LeadsService;
   const tags = {} as unknown as TagsService;
+  const avisos = dubleDeAvisos();
 
   return {
-    ferramentas: new FerramentasService(prisma, rag, leads, tags),
+    ferramentas: new FerramentasService(
+      prisma,
+      rag,
+      leads,
+      tags,
+      avisos.avisos,
+    ),
+    avisarEquipe: avisos.avisarEquipe,
     processoFindMany,
     eventoFindMany,
     agendaFindMany,
@@ -86,6 +100,8 @@ function montar(
     moverEtapa,
     definirEtiquetas,
     buscar,
+    buscarConhecimento,
+    documentoCount,
   };
 }
 
@@ -411,6 +427,69 @@ describe('FerramentasService', () => {
     });
   });
 
+  describe('buscar_na_base_de_conhecimento', () => {
+    it('sem material indexado, não é oferecida ao modelo', async () => {
+      const { ferramentas, documentoCount } = montar({ conhecimentos: 0 });
+
+      const nomes = (await ferramentas.definicoes(SEM_CLIENTE)).map(
+        (d) => d.function.name,
+      );
+
+      expect(nomes).not.toContain('buscar_na_base_de_conhecimento');
+      expect(whereDe(documentoCount)).toMatchObject({
+        officeId: 'escritorio-1',
+        knowledgeBase: true,
+        deletedAt: null,
+      });
+    });
+
+    it('com material, é oferecida também a quem ainda é lead', async () => {
+      const { ferramentas } = montar({ conhecimentos: 3 });
+
+      const nomes = (await ferramentas.definicoes(SEM_CLIENTE)).map(
+        (d) => d.function.name,
+      );
+
+      expect(nomes).toContain('buscar_na_base_de_conhecimento');
+    });
+
+    it('busca presa ao escritório, sem exigir cliente', async () => {
+      const { ferramentas, buscarConhecimento } = montar({
+        trechos: [
+          {
+            documento: 'Política de honorários',
+            conteudo: '30%',
+            relevancia: 0.8,
+          },
+        ],
+      });
+
+      const resposta = await ferramentas.executar(
+        'buscar_na_base_de_conhecimento',
+        { pergunta: 'quanto cobram?', officeId: 'outro-escritorio' },
+        SEM_CLIENTE,
+      );
+
+      expect(buscarConhecimento).toHaveBeenCalledWith({
+        officeId: 'escritorio-1',
+        pergunta: 'quanto cobram?',
+      });
+      expect(resposta).toContain('[1] Política de honorários: 30%');
+    });
+
+    it('avisa quando a base não tem nada sobre o assunto', async () => {
+      const { ferramentas } = montar({ trechos: [] });
+
+      const resposta = await ferramentas.executar(
+        'buscar_na_base_de_conhecimento',
+        { pergunta: 'x' },
+        SEM_CLIENTE,
+      );
+
+      expect(resposta).toContain('Nada sobre isso');
+    });
+  });
+
   describe('consultar_agenda', () => {
     it('só compromissos futuros e não cancelados, do escritório', async () => {
       const { ferramentas, eventoFindMany } = montar();
@@ -549,6 +628,7 @@ describe('FerramentasService', () => {
         { buscar: vi.fn() } as unknown as RagService,
         {} as unknown as LeadsService,
         {} as unknown as TagsService,
+        dubleDeAvisos().avisos,
       );
 
       const texto = await ferramentas.executar(

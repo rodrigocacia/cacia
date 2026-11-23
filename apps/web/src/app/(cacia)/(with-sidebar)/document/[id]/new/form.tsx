@@ -31,6 +31,7 @@ import { CustomSelect } from "@/components/ui/custom-select"
 import { useCustomers } from "@/http/hooks/customer"
 import { Customer } from "@/types/customer"
 import { useProcess } from "@/http/hooks/process"
+import { formatProcess } from "@/utils/formatters"
 import { mensagemDeErro } from "@/utils/error-handlers"
 import {
   CabecalhoDoFormulario,
@@ -109,6 +110,15 @@ function FormComponent({
   })
 
   const linkToCustomerAndProcess = watch("linkToCustomerAndProcess")
+  const clienteEscolhido = watch("customer_id")
+
+  // Só os processos do cliente escolhido: a lista inteira do escritório
+  // deixava vincular o documento ao processo de outra pessoa.
+  const processosDoCliente = clienteEscolhido
+    ? (processs ?? []).filter(
+        (process: any) => process?.customer_id === clienteEscolhido
+      )
+    : []
 
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const selectedFile = event.target.files?.[0]
@@ -226,9 +236,9 @@ function FormComponent({
                 render={({ field: { onChange, value } }) => (
                   <CustomSelect
                     label="Processo"
-                    options={processs?.map((process: any) => ({
+                    options={processosDoCliente.map((process: any) => ({
                       value: process?._id,
-                      label: `${process?.number}`,
+                      label: formatProcess(process?.number ?? ""),
                     }))}
                     value={value}
                     onChange={(e: any) => {

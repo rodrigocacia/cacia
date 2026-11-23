@@ -2,6 +2,7 @@
 
 import { api } from "../api-client"
 
+import { CHAVES_DE_AVISO, type ChaveDeAviso } from "@/constants/avisos"
 import { Setting } from "@/types/setting"
 
 export interface GetSettingResponse {
@@ -18,36 +19,29 @@ interface QueryParams {
 }
 
 /** Como a configuração chega depois do adaptador (snake_case). */
-type ConfiguracaoDaApi = Record<string, unknown> & {
-  notify_client_new_event?: boolean
-  notify_client_update_process?: boolean
-  notify_lawyer_new_lead?: boolean
-  notify_lawyer_new_mark_lead?: boolean
-  notify_lawyer_new_mark_customer?: boolean
-  notify_lawyer_new_event?: boolean
-  notify_lawyer_update_process?: boolean
-  notify_lawyer_update_system?: boolean
+type ConfiguracaoDaApi = Record<string, unknown>
+
+/** `notifyClientNewEvent` → `notify_client_new_event`, como o adaptador entrega. */
+function emSnakeCase(chave: string): string {
+  return chave.replace(/[A-Z]/g, (letra) => `_${letra.toLowerCase()}`)
 }
 
 /**
- * Espelho, na volta, da tradução feita em `update-setting.ts`.
+ * Devolve as chaves de aviso com os nomes da API (camelCase).
  *
- * A tela lê `n_w_*` e a API devolve `notify_*`: sem traduzir aqui, todo
- * interruptor aparecia desligado — e salvar a tela assim desligava de verdade
- * as notificações que estavam ligadas.
+ * O adaptador transforma a resposta em snake_case; a tela e o PATCH usam o
+ * nome do campo da API. Chave ausente vira `false` só para a tela não quebrar —
+ * a API sempre devolve todas.
  */
 function paraCamposDaTela(configuracao: ConfiguracaoDaApi): Setting {
-  return {
-    ...configuracao,
-    n_w_c_new_event: configuracao.notify_client_new_event,
-    n_w_c_update_process: configuracao.notify_client_update_process,
-    n_w_a_new_lead: configuracao.notify_lawyer_new_lead,
-    n_w_a_new_mark_lead: configuracao.notify_lawyer_new_mark_lead,
-    n_w_a_new_mark_customer: configuracao.notify_lawyer_new_mark_customer,
-    n_w_a_new_event: configuracao.notify_lawyer_new_event,
-    n_w_a_update_process: configuracao.notify_lawyer_update_process,
-    n_w_a_update_system: configuracao.notify_lawyer_update_system,
-  } as unknown as Setting
+  const avisos = Object.fromEntries(
+    CHAVES_DE_AVISO.map((chave) => [
+      chave,
+      configuracao[emSnakeCase(chave)] === true,
+    ])
+  ) as Record<ChaveDeAviso, boolean>
+
+  return { ...avisos, _id: String(configuracao.id ?? configuracao._id ?? "") }
 }
 
 export async function getSetting({ page, search }: QueryParams) {

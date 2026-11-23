@@ -9,9 +9,12 @@ import {
   MessageType,
   WahaSessionStatus,
 } from '@cacia/database';
+import { ehEnderecoDeTransmissao } from '@/common/whatsapp/endereco-de-transmissao';
 import { PrismaService } from '@/infra/prisma/prisma.service';
 import { StorageService } from '@/infra/storage/storage.service';
 import { WahaService, type ConfigWaha } from '@/integrations/waha/waha.service';
+import { AvisosService } from '@/modules/avisos/avisos.service';
+import { paraEquipe } from '@/modules/avisos/textos';
 import { ChatsService } from '@/modules/chats/chats.service';
 import { idCurto } from '@/modules/chats/id-do-whatsapp';
 import { normalizarRemotejid } from '@/modules/leads/remotejid';
@@ -25,6 +28,19 @@ import type {
 
 /** Quanto tempo depois do envio o eco de uma mensagem ainda é esperado. */
 const JANELA_DO_ECO_MS = 2 * 60 * 1000;
+
+/** O link da foto do WhatsApp expira em alguns dias; renova uma vez por dia. */
+const VALIDADE_DA_FOTO_MS = 24 * 60 * 60 * 1000;
+
+/** Nome do perfil do contato; o lugar varia conforme o motor do WAHA. */
+function nomeDoPerfil(payload: PayloadMensagemWaha): string | undefined {
+  const nome =
+    payload.notifyName ??
+    payload._data?.Info?.PushName ??
+    payload._data?.notifyName;
+
+  return nome?.trim() || undefined;
+}
 
 /** Ordem dos estados de entrega: um evento atrasado nunca faz voltar. */
 const ESTADO_PELO_ACK: Record<number, MessageStatus> = {
@@ -72,6 +88,7 @@ export class WahaWebhookService {
     private readonly storage: StorageService,
     @InjectQueue(FILA.ATENDIMENTO)
     private readonly atendimento: Queue<JobAtendimento>,
+    private readonly avisos: AvisosService,
   ) {}
 
   async processar(officeId: string, evento: EventoWahaDto): Promise<void> {
@@ -137,6 +154,17 @@ export class WahaWebhookService {
     const payload = evento.payload;
 
     if (!payload) return;
+
+    // Status de contato, lista de transmissão e canal não são conversa. O
+    // status chega como mensagem de `status@broadcast`; se passasse, a IA
+    // "responderia" para esse endereço, o que publica no status do escritório.
+    if (
+      ehEnderecoDeTransmissao(payload.from) ||
+      ehEnderecoDeTransmissao(payload.to)
+    ) {
+      return;
+    }
+
     if (!payload.body && !payload.hasMedia) return;
 
     // O WAHA reentrega o evento quando a resposta demora; o id impede que a
@@ -182,18 +210,22 @@ export class WahaWebhookService {
     // criaria um lead com o identificador do grupo em vez de uma pessoa.
     if (remetente.includes('@g.us')) return;
 
+    const nome = nomeDoPerfil(payload);
+
     const contato = await this.encontrarOuCriarContato(
       officeId,
       remetente,
-      payload.notifyName,
+      nome,
     );
 
     const chat = await this.chats.encontrarOuCriar({
       officeId,
       leadId: contato.leadId,
       customerId: contato.customerId,
-      nomeContato: payload.notifyName,
+      nomeContato: nome,
     });
+
+    const conteudo = await this.conteudo(officeId, conexao, payload);
 
     await this.chats.registrarMensagem({
       officeId,
@@ -204,8 +236,25 @@ export class WahaWebhookService {
         ? MessageSender.CUSTOMER
         : MessageSender.LEAD,
       externalId: externalId ?? undefined,
-      ...(await this.conteudo(officeId, conexao, payload)),
+      ...conteudo,
     });
+
+    // Áudio fica de fora: é conversa, não arquivo — avisar a cada mensagem de
+    // voz seria ruído.
+    if (conteudo.tipo !== MessageType.TEXT && conteudo.tipo !== MessageType.AUDIO) {
+      void this.avisos.avisarEquipe({
+        officeId,
+        chave: 'notifyLawyerNewDocument',
+        texto: paraEquipe.arquivoRecebido({
+          nome: nome ?? remetente,
+          remotejid: remetente,
+          tipo: contato.customerId ? 'cliente' : 'lead',
+          arquivo:
+            payload.media?.filename ??
+            (conteudo.tipo === MessageType.IMAGE ? 'Imagem' : 'Arquivo'),
+        }),
+      });
+    }
 
     await this.pedirResposta({
       officeId,
@@ -213,6 +262,83 @@ export class WahaWebhookService {
       connectionId: conexao.id,
       para: remetente,
       status: chat.status,
+    });
+
+    // Fora do caminho da resposta: foto e nome são enfeite, não podem atrasar
+    // nem derrubar o atendimento.
+    void this.atualizarPerfilDoContato({
+      sessao: evento.session,
+      conexao,
+      chatId: chat.id,
+      leadId: contato.leadId,
+      remetente,
+      nome,
+    }).catch((erro: unknown) =>
+      this.logger.warn(
+        `Perfil do contato não atualizado: ${
+          erro instanceof Error ? erro.message : 'erro'
+        }`,
+      ),
+    );
+  }
+
+  /**
+   * Nome e foto do perfil do WhatsApp.
+   *
+   * O nome só substitui o do lead enquanto ele ainda é o número (como o lead
+   * nasce quando o WhatsApp não manda nome): um nome digitado pela equipe
+   * nunca é sobrescrito.
+   */
+  private async atualizarPerfilDoContato(params: {
+    sessao: string;
+    conexao: Conexao;
+    chatId: string;
+    leadId?: string;
+    remetente: string;
+    nome?: string;
+  }): Promise<void> {
+    const { sessao, conexao, chatId, leadId, remetente, nome } = params;
+    const formas = this.formasDoNumero(remetente);
+
+    if (nome && leadId) {
+      await this.prisma.lead.updateMany({
+        where: { id: leadId, name: { in: formas } },
+        data: { name: nome },
+      });
+    }
+
+    const chat = await this.prisma.chat.findUnique({
+      where: { id: chatId },
+      select: { userName: true, contactPictureAt: true },
+    });
+    if (!chat) return;
+
+    const nomeVelho = !chat.userName || formas.includes(chat.userName);
+    const fotoVelha =
+      !chat.contactPictureAt ||
+      Date.now() - chat.contactPictureAt.getTime() > VALIDADE_DA_FOTO_MS;
+
+    if (!(nome && nomeVelho) && !fotoVelha) return;
+
+    const foto = fotoVelha
+      ? await this.waha
+          .obterFotoDoPerfil(sessao, remetente, {
+            apiUrl: conexao.apiUrl,
+            apiKey: conexao.apiKey,
+          })
+          .catch(() => undefined)
+      : undefined;
+
+    await this.prisma.chat.update({
+      where: { id: chatId },
+      data: {
+        ...(nome && nomeVelho && { userName: nome }),
+        // undefined = a busca falhou: tenta de novo na próxima mensagem
+        ...(foto !== undefined && {
+          contactPictureUrl: foto,
+          contactPictureAt: new Date(),
+        }),
+      },
     });
   }
 
@@ -584,6 +710,13 @@ export class WahaWebhookService {
     });
 
     this.logger.log(`Lead criado a partir de mensagem recebida: ${novo.id}`);
+
+    // Sem await: o aviso nunca lança, e não pode atrasar a resposta ao lead.
+    void this.avisos.avisarEquipe({
+      officeId,
+      chave: 'notifyLawyerNewLead',
+      texto: paraEquipe.novoLead({ nome: nome ?? remotejid, remotejid }),
+    });
 
     return { leadId: novo.id };
   }

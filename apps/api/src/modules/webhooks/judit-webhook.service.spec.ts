@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { JuditWebhookService } from './judit-webhook.service';
+import { dubleDeAvisos } from '@/modules/avisos/avisos.duble';
 import type { PrismaService } from '@/infra/prisma/prisma.service';
 import type { EventoJudit } from './judit-webhook.service';
 
@@ -17,7 +18,11 @@ const PROCESSO = {
 };
 
 function montar(
-  opcoes: { processo?: typeof PROCESSO | null; criados?: number } = {},
+  opcoes: {
+    processo?: typeof PROCESSO | null;
+    criados?: number;
+    andamentosAnteriores?: number;
+  } = {},
 ) {
   const findFirst = vi
     .fn()
@@ -33,16 +38,25 @@ function montar(
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       findUnique: vi.fn().mockResolvedValue({
         number: PROCESSO.number,
+        customerId: 'cliente-1',
         customer: { name: 'Maria Silva' },
         office: { ownerId: 'dono-1' },
       }),
     },
-    progress: { createMany },
+    progress: {
+      createMany,
+      // Já tinha andamento: o que chega é novidade, não a carga inicial
+      count: vi.fn().mockResolvedValue(opcoes.andamentosAnteriores ?? 1),
+    },
     notification: { create: criarNotificacao },
   } as unknown as PrismaService;
 
+  const avisos = dubleDeAvisos();
+
   return {
-    servico: new JuditWebhookService(prisma),
+    servico: new JuditWebhookService(prisma, avisos.avisos),
+    avisarEquipe: avisos.avisarEquipe,
+    avisarContato: avisos.avisarContato,
     findFirst,
     createMany,
     criarNotificacao,
@@ -274,6 +288,33 @@ describe('JuditWebhookService', () => {
       await servico.processar(evento());
 
       expect(criarNotificacao).not.toHaveBeenCalled();
+    });
+
+    it('avisa por WhatsApp a equipe e o cliente, cada um pela sua chave', async () => {
+      const { servico, avisarEquipe, avisarContato } = montar({ criados: 1 });
+
+      await servico.processar(evento());
+
+      expect(avisarEquipe).toHaveBeenCalledWith(
+        expect.objectContaining({ chave: 'notifyLawyerUpdateProcess' }),
+      );
+      expect(avisarContato).toHaveBeenCalledWith(
+        expect.objectContaining({
+          chave: 'notifyClientUpdateProcess',
+          customerId: 'cliente-1',
+        }),
+      );
+    });
+
+    it('na carga inicial do histórico, só o sino — nada de WhatsApp', async () => {
+      const { servico, criarNotificacao, avisarEquipe, avisarContato } =
+        montar({ criados: 40, andamentosAnteriores: 0 });
+
+      await servico.processar(evento());
+
+      expect(criarNotificacao).toHaveBeenCalledOnce();
+      expect(avisarEquipe).not.toHaveBeenCalled();
+      expect(avisarContato).not.toHaveBeenCalled();
     });
   });
 

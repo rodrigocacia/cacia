@@ -108,6 +108,29 @@ describe('EnvioWhatsappProcessor', () => {
     });
   });
 
+  describe('endereço que não é pessoa', () => {
+    it.each([
+      'status@broadcast',
+      'STATUS@BROADCAST',
+      '1683838383@broadcast',
+      '120363111111111111@newsletter',
+    ])('nunca envia para %s, nem pelo fallback', async (para) => {
+      // Enviar para status@broadcast publica no status do escritório.
+      const { processador, enviarTextoWaha, enviarTextoEvolution, prisma } =
+        montar();
+
+      const r = await processador.process(job({ para, messageId: 'msg-1' }));
+
+      expect(r.enviadoPor).toBe('bloqueado');
+      expect(enviarTextoWaha).not.toHaveBeenCalled();
+      expect(enviarTextoEvolution).not.toHaveBeenCalled();
+      expect(prisma.message.updateMany).toHaveBeenCalledWith({
+        where: { id: 'msg-1', officeId: 'escritorio-1' },
+        data: { status: 'FAILED' },
+      });
+    });
+  });
+
   describe('fallback para a Evolution', () => {
     it('cai para a Evolution quando o WAHA falha', async () => {
       // O WAHA é single-node: sem fallback, uma indisponibilidade dele pararia

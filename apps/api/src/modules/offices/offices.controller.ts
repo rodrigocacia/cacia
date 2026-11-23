@@ -20,6 +20,7 @@ import { OfficesService } from './offices.service';
 import { CriarEscritorioDto } from './dto/criar-escritorio.dto';
 import { AtualizarEscritorioDto } from './dto/atualizar-escritorio.dto';
 import { AdicionarMembroDto } from './dto/adicionar-membro.dto';
+import { AlterarPapelDto } from './dto/alterar-papel.dto';
 
 @Controller('offices')
 export class OfficesController {
@@ -73,6 +74,16 @@ export class OfficesController {
     @Body() dto: AdicionarMembroDto,
   ) {
     return this.offices.adicionarMembro(officeId, dto);
+  }
+
+  @RequerPapel(Role.ADMIN)
+  @Patch('current/members/:userId')
+  alterarPapel(
+    @CurrentOffice() officeId: string,
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @Body() dto: AlterarPapelDto,
+  ) {
+    return this.offices.alterarPapel(officeId, userId, dto);
   }
 
   @RequerPapel(Role.ADMIN)

@@ -3,6 +3,7 @@ import { NotFoundException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { PrismaService } from '@/infra/prisma/prisma.service';
 import type { JuditService } from '@/integrations/judit/judit.service';
+import { dubleDeAvisos } from '@/modules/avisos/avisos.duble';
 import { CustomersService } from './customers/customers.service';
 import { LeadsService } from './leads/leads.service';
 import { PipelinesService } from './pipelines/pipelines.service';
@@ -53,6 +54,7 @@ function servicoDeLeads(prisma: PrismaService): LeadsService {
     prisma,
     new PipelinesService(prisma),
     new TagsService(prisma),
+    dubleDeAvisos().avisos,
   );
 }
 
@@ -93,7 +95,7 @@ describe('escopo de tenant nos módulos de domínio', () => {
   describe('listagens sempre filtram por officeId', () => {
     it('clientes', async () => {
       const { prisma, findMany } = prismaEspiao();
-      await new CustomersService(prisma).listar(ESCRITORIO, paginacao);
+      await new CustomersService(prisma, dubleDeAvisos().avisos).listar(ESCRITORIO, paginacao);
       expect(whereDe(findMany).officeId).toBe(ESCRITORIO);
     });
 
@@ -129,7 +131,7 @@ describe('escopo de tenant nos módulos de domínio', () => {
   describe('busca por id sempre inclui o officeId', () => {
     it('cliente', async () => {
       const { prisma, findFirst } = prismaEspiao({ id: REGISTRO });
-      await new CustomersService(prisma).detalhar(ESCRITORIO, REGISTRO);
+      await new CustomersService(prisma, dubleDeAvisos().avisos).detalhar(ESCRITORIO, REGISTRO);
 
       const where = whereDe(findFirst);
       expect(where.id).toBe(REGISTRO);
@@ -171,7 +173,7 @@ describe('escopo de tenant nos módulos de domínio', () => {
     it('cliente', async () => {
       const { prisma } = prismaEspiao(null);
       await expect(
-        new CustomersService(prisma).detalhar(ESCRITORIO, REGISTRO),
+        new CustomersService(prisma, dubleDeAvisos().avisos).detalhar(ESCRITORIO, REGISTRO),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -211,7 +213,7 @@ describe('escopo de tenant nos módulos de domínio', () => {
       const { prisma, update } = prismaEspiao(null);
 
       await expect(
-        new CustomersService(prisma).remover(ESCRITORIO, REGISTRO),
+        new CustomersService(prisma, dubleDeAvisos().avisos).remover(ESCRITORIO, REGISTRO),
       ).rejects.toThrow(NotFoundException);
 
       // O update não pode nem ter sido tentado
@@ -221,7 +223,7 @@ describe('escopo de tenant nos módulos de domínio', () => {
     it('marca deletedAt em vez de apagar a linha', async () => {
       const { prisma, update } = prismaEspiao({ id: REGISTRO });
 
-      await new CustomersService(prisma).remover(ESCRITORIO, REGISTRO);
+      await new CustomersService(prisma, dubleDeAvisos().avisos).remover(ESCRITORIO, REGISTRO);
 
       const args = update.mock.calls[0]?.[0] as {
         data: { deletedAt: Date };
@@ -233,7 +235,7 @@ describe('escopo de tenant nos módulos de domínio', () => {
   describe('listagens ignoram registros já excluídos', () => {
     it('cliente', async () => {
       const { prisma, findMany } = prismaEspiao();
-      await new CustomersService(prisma).listar(ESCRITORIO, paginacao);
+      await new CustomersService(prisma, dubleDeAvisos().avisos).listar(ESCRITORIO, paginacao);
       expect(whereDe(findMany).deletedAt).toBeNull();
     });
 

@@ -7,11 +7,13 @@ import {
   CircleHelp,
   Columns3,
   Gavel,
+  GraduationCap,
   Headset,
   Plug,
   Scale,
   Sparkles,
   Tags,
+  Users,
 } from "lucide-react"
 
 import type { GrupoDaNav } from "../_ui/nav-secoes"
@@ -33,6 +35,7 @@ export const GruposDeConfiguracao: GrupoDaNav[] = [
         icone: CircleHelp,
         path: "/setting/question",
       },
+      { nome: "Equipe", icone: Users, path: "/setting/equipe" },
     ],
   },
   {
@@ -40,6 +43,11 @@ export const GruposDeConfiguracao: GrupoDaNav[] = [
     itens: [
       { nome: "Atendimento", icone: Headset, path: "/setting/ia-service" },
       { nome: "Assistente pessoal", icone: Bot, path: "/setting/ia-assistent" },
+      {
+        nome: "Treinamento",
+        icone: GraduationCap,
+        path: "/setting/ia-treinamento",
+      },
       {
         nome: "Consulta jurídica",
         icone: Gavel,

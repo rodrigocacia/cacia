@@ -196,7 +196,14 @@ export class AgenteService {
     const chat = await this.prisma.chat.findFirst({
       where: { id: chatId, officeId, deletedAt: null },
       select: {
-        agent: { select: { name: true, style: true, greeting: true } },
+        agent: {
+          select: {
+            name: true,
+            style: true,
+            greeting: true,
+            instructions: true,
+          },
+        },
       },
     });
 

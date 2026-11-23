@@ -3,6 +3,7 @@ import type { Queue } from 'bullmq';
 import { ChatStatus } from '@cacia/database';
 import type { PipelinesService } from '@/modules/pipelines/pipelines.service';
 import { WahaWebhookService } from './waha-webhook.service';
+import { dubleDeAvisos } from '@/modules/avisos/avisos.duble';
 import type { PrismaService } from '@/infra/prisma/prisma.service';
 import type { StorageService } from '@/infra/storage/storage.service';
 import type { WahaService } from '@/integrations/waha/waha.service';
@@ -26,6 +27,7 @@ function montar(
     statusDaConversa?: ChatStatus;
     /** Resultado de message.findFirst: mensagem já gravada ou eco. */
     mensagemExistente?: { id: string } | null;
+    chatDoContato?: { userName: string | null; contactPictureAt: Date | null };
   } = {},
 ) {
   const criarLead = vi.fn().mockResolvedValue({ id: 'lead-novo' });
@@ -43,6 +45,7 @@ function montar(
       findFirst: vi.fn().mockResolvedValue(opcoes.leadExistente ?? null),
       create: criarLead,
       update: vi.fn().mockResolvedValue({ id: 'lead-restaurado' }),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     leadStageHistory: { create: registrarEtapa },
     message: {
@@ -50,14 +53,28 @@ function montar(
       update: vi.fn(),
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
-    chat: { update: vi.fn() },
+    chat: {
+      update: vi.fn(),
+      findUnique: vi
+        .fn()
+        .mockResolvedValue(
+          opcoes.chatDoContato ?? { userName: null, contactPictureAt: null },
+        ),
+    },
   } as unknown as PrismaService;
 
   const resolverLid = vi
     .fn()
     .mockResolvedValue(opcoes.lidResolvido ?? '5511999998888');
   const baixarMidia = vi.fn().mockResolvedValue(Buffer.from('arquivo'));
-  const waha = { resolverLid, baixarMidia } as unknown as WahaService;
+  const obterFotoDoPerfil = vi
+    .fn()
+    .mockResolvedValue('https://pps.whatsapp.net/foto.jpg');
+  const waha = {
+    resolverLid,
+    baixarMidia,
+    obterFotoDoPerfil,
+  } as unknown as WahaService;
 
   const storage = {
     enviar: vi.fn().mockResolvedValue({
@@ -90,6 +107,7 @@ function montar(
     kind: 'OPEN',
   });
   const pipelines = { etapaInicial } as unknown as PipelinesService;
+  const avisos = dubleDeAvisos();
 
   return {
     servico: new WahaWebhookService(
@@ -99,11 +117,14 @@ function montar(
       pipelines,
       storage,
       atendimento,
+      avisos.avisos,
     ),
+    avisarEquipe: avisos.avisarEquipe,
     prisma,
     storage,
     baixarMidia,
     resolverLid,
+    obterFotoDoPerfil,
     criarLead,
     registrarEtapa,
     etapaInicial,
@@ -129,6 +150,68 @@ function mensagem(extra: Record<string, unknown> = {}): EventoWahaDto {
 }
 
 describe('WahaWebhookService', () => {
+  describe('nome e foto do perfil do contato', () => {
+    it('usa o nome do perfil que o GOWS manda em Info.PushName', async () => {
+      const { servico, criarLead } = montar();
+
+      await servico.processar(
+        ESCRITORIO,
+        mensagem({ _data: { Info: { PushName: 'Maria Souza' } } }),
+      );
+
+      const dados = (criarLead.mock.calls[0][0] as { data: { name: string } })
+        .data;
+      expect(dados.name).toBe('Maria Souza');
+    });
+
+    it('troca o nome do lead só enquanto ele ainda é o número', async () => {
+      const { servico, prisma } = montar({ leadExistente: { id: 'lead-1' } });
+
+      await servico.processar(
+        ESCRITORIO,
+        mensagem({ _data: { Info: { PushName: 'Maria Souza' } } }),
+      );
+
+      await vi.waitFor(() => {
+        expect(prisma.lead.updateMany).toHaveBeenCalled();
+      });
+      const { where, data } = vi.mocked(prisma.lead.updateMany).mock
+        .calls[0][0] as {
+        where: { id: string; name: { in: string[] } };
+        data: { name: string };
+      };
+      expect(where.id).toBe('lead-1');
+      expect(where.name.in).toContain('5511999998888');
+      expect(data.name).toBe('Maria Souza');
+    });
+
+    it('guarda a foto do perfil na conversa', async () => {
+      const { servico, prisma, obterFotoDoPerfil } = montar();
+
+      await servico.processar(ESCRITORIO, mensagem());
+
+      await vi.waitFor(() => {
+        expect(prisma.chat.update).toHaveBeenCalled();
+      });
+      expect(obterFotoDoPerfil).toHaveBeenCalledOnce();
+      const { data } = vi.mocked(prisma.chat.update).mock.calls[0][0] as {
+        data: { contactPictureUrl: string };
+      };
+      expect(data.contactPictureUrl).toBe('https://pps.whatsapp.net/foto.jpg');
+    });
+
+    it('não busca a foto de novo no mesmo dia', async () => {
+      const { servico, obterFotoDoPerfil } = montar({
+        chatDoContato: { userName: 'Maria', contactPictureAt: new Date() },
+      });
+
+      await servico.processar(ESCRITORIO, mensagem());
+      await new Promise((resolver) => setTimeout(resolver, 10));
+
+      expect(obterFotoDoPerfil).not.toHaveBeenCalled();
+    });
+  });
+
   describe('mensagens que saem do número do escritório', () => {
     function doCelular(extra: Record<string, unknown> = {}) {
       return {
@@ -288,6 +371,54 @@ describe('WahaWebhookService', () => {
       expect(registrarMensagem).not.toHaveBeenCalled();
     });
 
+    it('ignora status de contato e não pede resposta à IA', async () => {
+      // O status chega como mensagem de `status@broadcast`. Responder para esse
+      // endereço PUBLICA no status do escritório (aconteceu com um cliente).
+      const { servico, registrarMensagem, enfileirar, criarLead } = montar();
+
+      await servico.processar(
+        ESCRITORIO,
+        mensagem({
+          from: 'status@broadcast',
+          participant: '5511999998888@c.us',
+          body: 'Bom dia! Promoção hoje',
+        }),
+      );
+      await servico.processar(
+        ESCRITORIO,
+        mensagem({
+          event: 'message.any',
+          from: 'status@broadcast',
+          hasMedia: true,
+          body: undefined,
+        }),
+      );
+
+      expect(criarLead).not.toHaveBeenCalled();
+      expect(registrarMensagem).not.toHaveBeenCalled();
+      expect(enfileirar).not.toHaveBeenCalled();
+    });
+
+    it('ignora o próprio status, lista de transmissão e canal', async () => {
+      const { servico, registrarMensagem, enfileirar } = montar();
+
+      await servico.processar(
+        ESCRITORIO,
+        mensagem({ fromMe: true, to: 'status@broadcast' }),
+      );
+      await servico.processar(
+        ESCRITORIO,
+        mensagem({ from: '1683838383@broadcast' }),
+      );
+      await servico.processar(
+        ESCRITORIO,
+        mensagem({ from: '120363111111111111@newsletter' }),
+      );
+
+      expect(registrarMensagem).not.toHaveBeenCalled();
+      expect(enfileirar).not.toHaveBeenCalled();
+    });
+
     it('ignora evento de tipo desconhecido', async () => {
       const { servico, registrarMensagem } = montar();
 
@@ -340,6 +471,18 @@ describe('WahaWebhookService', () => {
       };
       expect(args.leadId).toBe('lead-novo');
       expect(args.remetente).toBe('LEAD');
+    });
+
+    it('lead novo avisa a equipe; lead conhecido não', async () => {
+      const novo = montar();
+      await novo.servico.processar(ESCRITORIO, mensagem());
+      expect(novo.avisarEquipe).toHaveBeenCalledWith(
+        expect.objectContaining({ chave: 'notifyLawyerNewLead' }),
+      );
+
+      const conhecido = montar({ leadExistente: { id: 'lead-antigo' } });
+      await conhecido.servico.processar(ESCRITORIO, mensagem());
+      expect(conhecido.avisarEquipe).not.toHaveBeenCalled();
     });
 
     it('cliente tem prioridade sobre lead', async () => {

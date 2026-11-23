@@ -12,8 +12,8 @@ interface LinhaNotificacaoProps {
 
 /**
  * Uma preferência de notificação: título e explicação à esquerda, chave à
- * direita, separadas das vizinhas por filete. (O cartão antigo,
- * `CardNotification`, hoje só delega para cá no onboarding.)
+ * direita, separadas das vizinhas por filete. Quem monta a lista é
+ * `GruposDeAvisos`.
  */
 export function LinhaNotificacao({
   name,

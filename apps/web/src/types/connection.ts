@@ -1,5 +1,6 @@
 export interface Connection {
   _id: string
+  name: string | null
   office: string
   type: string
   whatsapp_connection: string

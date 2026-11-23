@@ -64,6 +64,7 @@ export function Form({ address }: FormProps) {
       street: address?.street,
       number: address?.number,
       neighborhood: address?.neighborhood,
+      complement: address?.complement,
       city: address?.city,
       state: address?.state,
     },

@@ -317,7 +317,7 @@ export function ProfessionalData({ lastStep }: ProfessionalDataProps) {
           <Input
             {...register("legal_name")}
             label="Razão social"
-            placeholder="Insira a razão social da em empresa..."
+            placeholder="Insira a razão social da empresa..."
             iconName="build"
             autoComplete="organization"
             error={errors?.legal_name}

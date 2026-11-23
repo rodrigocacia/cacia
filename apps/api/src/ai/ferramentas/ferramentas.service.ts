@@ -1,7 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { ChatCompletionTool } from 'openai/resources/chat/completions';
-import { EventStatus } from '@cacia/database';
+import { DocumentVectorStatus, EventStatus } from '@cacia/database';
 import { PrismaService } from '@/infra/prisma/prisma.service';
+import { AvisosService } from '@/modules/avisos/avisos.service';
+import { paraEquipe } from '@/modules/avisos/textos';
 import { LeadsService } from '@/modules/leads/leads.service';
 import { TagsService } from '@/modules/tags/tags.service';
 import { RagService } from '../rag/rag.service';
@@ -29,6 +31,7 @@ export class FerramentasService {
     private readonly rag: RagService,
     private readonly leads: LeadsService,
     private readonly tags: TagsService,
+    private readonly avisos: AvisosService,
   ) {}
 
   /**
@@ -133,6 +136,32 @@ export class FerramentasService {
       },
     ];
 
+    // Só entra quando há material pronto: oferecer ao modelo uma ferramenta
+    // que sempre volta vazia gasta uma chamada por resposta à toa.
+    if (await this.temConhecimento(contexto.officeId)) {
+      ferramentas.unshift({
+        type: 'function',
+        function: {
+          name: 'buscar_na_base_de_conhecimento',
+          description:
+            'Procura no material que o escritório cadastrou para treinar o ' +
+            'atendimento: políticas, áreas de atuação, procedimentos, honorários, ' +
+            'documentos exigidos. Use antes de dizer que não sabe responder.',
+          parameters: {
+            type: 'object',
+            properties: {
+              pergunta: {
+                type: 'string',
+                description:
+                  'O que precisa ser encontrado, em linguagem natural',
+              },
+            },
+            required: ['pergunta'],
+          },
+        },
+      });
+    }
+
     // Sem lead nao ha funil que mova: quem ja e cliente saiu do funil, e a
     // conversa interna com um usuario do escritorio nunca esteve nele.
     if (!contexto.leadId) return ferramentas;
@@ -217,6 +246,11 @@ export class FerramentasService {
   ): Promise<string> {
     try {
       switch (nome) {
+        case 'buscar_na_base_de_conhecimento':
+          return await this.buscarConhecimento(
+            String(argumentos.pergunta ?? ''),
+            contexto,
+          );
         case 'buscar_em_documentos':
           return await this.buscarEmDocumentos(
             String(argumentos.pergunta ?? ''),
@@ -262,6 +296,38 @@ export class FerramentasService {
       // inteira falhar.
       return 'Não consegui consultar essa informação agora.';
     }
+  }
+
+  /** Há ao menos um material de treinamento indexado no escritório. */
+  private async temConhecimento(officeId: string): Promise<boolean> {
+    const total = await this.prisma.document.count({
+      where: {
+        officeId,
+        knowledgeBase: true,
+        deletedAt: null,
+        vectorStatus: DocumentVectorStatus.COMPLETED,
+      },
+    });
+
+    return total > 0;
+  }
+
+  private async buscarConhecimento(
+    pergunta: string,
+    contexto: ContextoFerramenta,
+  ): Promise<string> {
+    const trechos = await this.rag.buscarConhecimento({
+      officeId: contexto.officeId,
+      pergunta,
+    });
+
+    if (trechos.length === 0) {
+      return 'Nada sobre isso na base de conhecimento do escritório.';
+    }
+
+    return trechos
+      .map((t, i) => `[${i + 1}] ${t.documento}: ${t.conteudo}`)
+      .join('\n\n');
   }
 
   private async buscarEmDocumentos(
@@ -400,7 +466,51 @@ export class FerramentasService {
       `Atendimento humano acionado na conversa ${contexto.chatId}: ${motivo}`,
     );
 
+    // O aviso nunca derruba a ferramenta: a conversa já está na fila do
+    // atendente, e é isso que o modelo precisa saber.
+    await this.avisarAtendimentoHumano(motivo, contexto).catch(
+      (erro: unknown) =>
+        this.logger.warn(
+          `Aviso de atendimento humano não enviado: ${
+            erro instanceof Error ? erro.message : 'erro'
+          }`,
+        ),
+    );
+
     return 'Atendente acionado. Avise a pessoa que alguém do escritório vai continuar o atendimento.';
+  }
+
+  /**
+   * A conversa parou à espera de alguém: sem aviso, ela só seria vista quando
+   * alguém abrisse a tela de conversas.
+   */
+  private async avisarAtendimentoHumano(
+    motivo: string,
+    contexto: ContextoFerramenta,
+  ): Promise<void> {
+    const chat = await this.prisma.chat.findFirst({
+      where: { id: contexto.chatId, officeId: contexto.officeId },
+      select: {
+        userName: true,
+        customer: { select: { name: true, remotejid: true } },
+        lead: { select: { name: true, remotejid: true } },
+      },
+    });
+
+    if (!chat) return;
+
+    const contato = chat.customer ?? chat.lead;
+
+    await this.avisos.avisarEquipe({
+      officeId: contexto.officeId,
+      chave: 'notifyLawyerHandoff',
+      texto: paraEquipe.atendimentoHumano({
+        nome: contato?.name ?? chat.userName ?? 'Contato',
+        remotejid: contato?.remotejid ?? null,
+        tipo: chat.customer ? 'cliente' : 'lead',
+        motivo,
+      }),
+    });
   }
 
   /**

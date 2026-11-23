@@ -8,7 +8,9 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '@/infra/prisma/prisma.service';
+import { BrevoService } from '@/integrations/brevo/brevo.service';
 import { SenhaService } from './senha.service';
+import { emailDeRecuperacao } from './email-recuperacao';
 import type { LoginDto } from './dto/login.dto';
 import type { RegistrarDto } from './dto/registrar.dto';
 import type {
@@ -53,6 +55,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly senha: SenhaService,
+    private readonly brevo: BrevoService,
   ) {}
 
   async registrar(dto: RegistrarDto): Promise<RespostaAutenticacao> {
@@ -149,7 +152,7 @@ export class AuthService {
   async solicitarCodigo(email: string): Promise<void> {
     const usuario = await this.prisma.user.findFirst({
       where: { email, deletedAt: null },
-      select: { id: true },
+      select: { id: true, name: true },
     });
 
     if (!usuario) {
@@ -166,10 +169,26 @@ export class AuthService {
       data: { forgotCode: codigo, forgotCodeExpireAt: expiraEm },
     });
 
-    // TODO(fase-4): enviar por e-mail. Hoje só registra em log.
-    this.logger.log(
-      `Código de recuperação gerado para o usuário ${usuario.id}`,
-    );
+    // Sem await: esperar a Brevo deixaria a resposta mais lenta só quando o
+    // e-mail existe, e o tempo de resposta revelaria as contas cadastradas.
+    // Falha no envio fica no log; o usuário pode pedir outro código.
+    this.brevo
+      .enviar(
+        emailDeRecuperacao({
+          email,
+          nome: usuario.name,
+          codigo,
+          validadeMinutos: VALIDADE_CODIGO_MINUTOS,
+        }),
+      )
+      .then(() =>
+        this.logger.log(`Código de recuperação enviado ao usuário ${usuario.id}`),
+      )
+      .catch((erro: unknown) =>
+        this.logger.error(
+          `Falha ao enviar código de recuperação ao usuário ${usuario.id}: ${String(erro)}`,
+        ),
+      );
   }
 
   async validarCodigo(dto: ValidarCodigoDto): Promise<{ valid: boolean }> {

@@ -14,7 +14,12 @@ import { Role } from '@cacia/database';
 import { CurrentOffice } from '@/auth/decorators/current-office.decorator';
 import { RequerPapel } from '@/auth/decorators/office-role.decorator';
 import { ConnectionsService } from './connections.service';
-import { CriarConexaoDto, TrocarProxyDto } from './dto/connection.dto';
+import {
+  CodigoDePareamentoDto,
+  CriarConexaoDto,
+  ReconstruirConexaoDto,
+  RenomearConexaoDto,
+} from './dto/connection.dto';
 
 @Controller('connections')
 export class ConnectionsController {
@@ -42,6 +47,16 @@ export class ConnectionsController {
     return this.connections.detalhar(officeId, id);
   }
 
+  /** Situação consultada no provedor na hora — ver ConnectionsService.status */
+  @Get(':id/status')
+  status(
+    @CurrentOffice() officeId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.connections.status(officeId, id);
+  }
+
+  @RequerPapel(Role.ADMIN)
   @Get(':id/qrcode')
   qrCode(
     @CurrentOffice() officeId: string,
@@ -57,22 +72,52 @@ export class ConnectionsController {
   }
 
   @RequerPapel(Role.ADMIN)
-  @Put(':id/proxy')
-  trocarProxy(
+  @Put(':id')
+  renomear(
     @CurrentOffice() officeId: string,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body() dto: TrocarProxyDto,
+    @Body() dto: RenomearConexaoDto,
   ) {
-    return this.connections.trocarProxy(officeId, id, dto);
+    return this.connections.renomear(officeId, id, dto);
   }
 
   @RequerPapel(Role.ADMIN)
-  @Delete(':id')
+  @Post(':id/pairing-code')
+  codigoDePareamento(
+    @CurrentOffice() officeId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CodigoDePareamentoDto,
+  ) {
+    return this.connections.codigoDePareamento(officeId, id, dto);
+  }
+
+  @RequerPapel(Role.ADMIN)
+  @Post(':id/rebuild')
+  reconstruir(
+    @CurrentOffice() officeId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ReconstruirConexaoDto,
+  ) {
+    return this.connections.reconstruir(officeId, id, dto);
+  }
+
+  @RequerPapel(Role.ADMIN)
+  @Post(':id/disconnect')
   @HttpCode(HttpStatus.NO_CONTENT)
   desconectar(
     @CurrentOffice() officeId: string,
     @Param('id', ParseUUIDPipe) id: string,
   ): Promise<void> {
     return this.connections.desconectar(officeId, id);
+  }
+
+  @RequerPapel(Role.ADMIN)
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  excluir(
+    @CurrentOffice() officeId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<void> {
+    return this.connections.excluir(officeId, id);
   }
 }

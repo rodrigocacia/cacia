@@ -2,11 +2,14 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { EventStatus, EventType, ReminderType } from '@cacia/database';
 import { PrismaService } from '@/infra/prisma/prisma.service';
 import { janela, montarPaginacao } from '@/common/dto/paginacao.dto';
+import { AvisosService } from '../avisos/avisos.service';
+import { paraContato, paraEquipe } from '../avisos/textos';
 import { DisponibilidadeService } from '../calendars/disponibilidade.service';
 import { dentroDoExpediente, TIPOS_DE_ATENDIMENTO } from './expediente';
 import type {
@@ -32,11 +35,35 @@ const CAMPOS = {
   createdAt: true,
 } as const;
 
+/**
+ * Tipos de compromisso em que o contato está presente — os únicos sobre os
+ * quais ele é avisado. Prazo, anotação, ligação e follow-up são da agenda
+ * interna: "seu prazo foi agendado" não faz sentido para o cliente.
+ */
+const AVISAM_O_CONTATO: ReadonlySet<EventType> = new Set([
+  EventType.MEETING,
+  EventType.SERVICE,
+  EventType.HEARING,
+  EventType.INQUIRY,
+]);
+
+type EventoParaAviso = {
+  id: string;
+  title: string;
+  type: EventType;
+  startTime: Date;
+  leadId: string | null;
+  customerId: string | null;
+};
+
 @Injectable()
 export class EventsService {
+  private readonly logger = new Logger(EventsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly disponibilidade: DisponibilidadeService,
+    private readonly avisos: AvisosService,
   ) {}
 
   /**
@@ -255,7 +282,7 @@ export class EventsService {
 
     const offsets = dto.reminderOffsets ?? [];
 
-    return this.prisma.$transaction(async (tx) => {
+    const evento = await this.prisma.$transaction(async (tx) => {
       const evento = await tx.event.create({
         data: {
           officeId,
@@ -294,6 +321,10 @@ export class EventsService {
 
       return evento;
     });
+
+    await this.semDerrubar(this.avisarCriacao(officeId, userId, evento));
+
+    return evento;
   }
 
   /**
@@ -358,7 +389,11 @@ export class EventsService {
     // `permitirConflito` não é coluna: fica de fora do que vai para o Prisma.
     const { permitirConflito: _permitirConflito, ...campos } = dto;
 
-    return this.prisma.$transaction(async (tx) => {
+    const remarcou =
+      novoInicio !== null &&
+      novoInicio.getTime() !== atual.startTime.getTime();
+
+    const atualizado = await this.prisma.$transaction(async (tx) => {
       const evento = await tx.event.update({
         where: { id },
         data: {
@@ -389,6 +424,14 @@ export class EventsService {
 
       return evento;
     });
+
+    if (remarcou && atualizado.status !== EventStatus.CANCEL) {
+      await this.semDerrubar(
+        this.avisarContato(officeId, atualizado, 'remarcado'),
+      );
+    }
+
+    return atualizado;
   }
 
   /**
@@ -400,7 +443,12 @@ export class EventsService {
   async cancelar(officeId: string, id: string) {
     await this.garantirQueExiste(officeId, id);
 
-    return this.prisma.$transaction(async (tx) => {
+    const anterior = await this.prisma.event.findUnique({
+      where: { id },
+      select: { status: true },
+    });
+
+    const cancelado = await this.prisma.$transaction(async (tx) => {
       await tx.reminder.updateMany({
         where: { eventId: id, officeId, status: 'PENDING' },
         data: { status: 'CANCELLED' },
@@ -412,6 +460,132 @@ export class EventsService {
         select: CAMPOS,
       });
     });
+
+    // Cancelar de novo o que já estava cancelado não avisa de novo
+    if (anterior?.status !== EventStatus.CANCEL) {
+      await this.semDerrubar(
+        this.avisarContato(officeId, cancelado, 'cancelado'),
+      );
+    }
+
+    return cancelado;
+  }
+
+  /**
+   * O compromisso já está salvo quando o aviso sai: uma falha ao montá-lo
+   * (buscar o nome do contato, por exemplo) não pode virar erro na tela.
+   */
+  private async semDerrubar(aviso: Promise<void>): Promise<void> {
+    try {
+      await aviso;
+    } catch (erro) {
+      this.logger.warn(
+        `Aviso de compromisso não enviado: ${
+          erro instanceof Error ? erro.message : 'erro'
+        }`,
+      );
+    }
+  }
+
+  /**
+   * Avisos de compromisso novo: para a equipe e para o contato.
+   *
+   * Depois da transação, nunca dentro: o aviso não pode sair de um compromisso
+   * que acabou não sendo gravado.
+   */
+  private async avisarCriacao(
+    officeId: string,
+    autorId: string,
+    evento: EventoParaAviso,
+  ): Promise<void> {
+    const contato = await this.nomeDoContato(officeId, evento);
+
+    await this.avisos.avisarEquipe({
+      officeId,
+      chave: 'notifyLawyerNewEvent',
+      autorId,
+      texto: paraEquipe.novoCompromisso({
+        titulo: evento.title,
+        inicio: evento.startTime,
+        contato,
+      }),
+    });
+
+    await this.avisarContato(officeId, evento, 'agendado', contato);
+  }
+
+  private async avisarContato(
+    officeId: string,
+    evento: EventoParaAviso,
+    motivo: 'agendado' | 'remarcado' | 'cancelado',
+    nomeConhecido?: string | null,
+  ): Promise<void> {
+    if (!evento.leadId && !evento.customerId) return;
+    if (!AVISAM_O_CONTATO.has(evento.type)) return;
+
+    const nome =
+      nomeConhecido !== undefined
+        ? nomeConhecido
+        : await this.nomeDoContato(officeId, evento);
+
+    const base = {
+      nome: nome ?? '',
+      titulo: evento.title,
+      inicio: evento.startTime,
+    };
+
+    const texto =
+      motivo === 'agendado'
+        ? paraContato.compromissoAgendado({
+            ...base,
+            escritorio: await this.nomeDoEscritorio(officeId),
+          })
+        : motivo === 'remarcado'
+          ? paraContato.compromissoRemarcado(base)
+          : paraContato.compromissoCancelado(base);
+
+    await this.avisos.avisarContato({
+      officeId,
+      chave:
+        motivo === 'agendado'
+          ? 'notifyClientNewEvent'
+          : 'notifyClientEventChanged',
+      leadId: evento.leadId,
+      customerId: evento.customerId,
+      texto,
+    });
+  }
+
+  private async nomeDoContato(
+    officeId: string,
+    evento: { leadId: string | null; customerId: string | null },
+  ): Promise<string | null> {
+    if (evento.customerId) {
+      const cliente = await this.prisma.customer.findFirst({
+        where: { id: evento.customerId, officeId },
+        select: { name: true },
+      });
+      if (cliente) return cliente.name;
+    }
+
+    if (evento.leadId) {
+      const lead = await this.prisma.lead.findFirst({
+        where: { id: evento.leadId, officeId },
+        select: { name: true },
+      });
+      if (lead) return lead.name;
+    }
+
+    return null;
+  }
+
+  private async nomeDoEscritorio(officeId: string): Promise<string> {
+    const escritorio = await this.prisma.office.findUnique({
+      where: { id: officeId },
+      select: { tradeName: true, name: true },
+    });
+
+    return escritorio?.tradeName || escritorio?.name || 'o escritório';
   }
 
   async remover(officeId: string, id: string): Promise<void> {

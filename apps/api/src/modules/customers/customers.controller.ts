@@ -12,6 +12,8 @@ import {
   Query,
 } from '@nestjs/common';
 import { CurrentOffice } from '@/auth/decorators/current-office.decorator';
+import { CurrentUser } from '@/auth/decorators/current-user.decorator';
+import type { UsuarioAutenticado } from '@/auth/tipos';
 import { CustomersService } from './customers.service';
 import {
   AtualizarClienteDto,
@@ -37,8 +39,12 @@ export class CustomersController {
   }
 
   @Post()
-  criar(@CurrentOffice() officeId: string, @Body() dto: CriarClienteDto) {
-    return this.customers.criar(officeId, dto);
+  criar(
+    @CurrentOffice() officeId: string,
+    @CurrentUser() usuario: UsuarioAutenticado,
+    @Body() dto: CriarClienteDto,
+  ) {
+    return this.customers.criar(officeId, dto, usuario.userId);
   }
 
   @Patch(':id')

@@ -4,7 +4,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import Image from "next/image"
 import { useState, useEffect } from "react"
 import { CustomRadioButton } from "@/components/ui/custom-radio-button"
 import { CustomSelect } from "@/components/ui/custom-select"
@@ -12,6 +11,7 @@ import { Button } from "@/components/ui/custom-button"
 import { useCustomers } from "@/http/hooks/customer"
 import { useLeads } from "@/http/hooks/lead"
 import { updateDocument } from "@/http/document/update-document"
+import { linkDoDocumento } from "@/http/document/link-do-documento"
 import { nomeParaExibir } from "@/utils/formatters"
 import { Toast } from "@/components/ui/toast"
 
@@ -44,6 +44,8 @@ interface DocumentViewerModalProps {
 
 type AttachmentType = "none" | "lead" | "customer"
 
+const EXTENSOES_DE_IMAGEM = ["jpg", "jpeg", "png", "gif", "webp"]
+
 export function DocumentViewerModal({
   open,
   onOpenChange,
@@ -64,6 +66,28 @@ export function DocumentViewerModal({
 
   const { customers } = useCustomers({ limit: 100 })
   const { leads: allLeads } = useLeads(1)
+
+  const [link, setLink] = useState<string | null>(null)
+  const [erroNoLink, setErroNoLink] = useState(false)
+  const extensao = (document?.extension ?? "").toLowerCase()
+
+  useEffect(() => {
+    if (!open || !document?._id) return
+
+    let cancelado = false
+    setLink(null)
+    setErroNoLink(false)
+
+    linkDoDocumento(document._id).then((url) => {
+      if (cancelado) return
+      if (url) setLink(url)
+      else setErroNoLink(true)
+    })
+
+    return () => {
+      cancelado = true
+    }
+  }, [open, document?._id])
 
   useEffect(() => {
     if (document) {
@@ -251,30 +275,46 @@ export function DocumentViewerModal({
             </div>
 
             <div className="flex-1 w-full h-full overflow-auto">
-              {document?.extension !== "pdf" ? (
+              {!link ? (
+                <div className="flex items-center justify-center w-full h-full p-8 text-[14px] text-tinta-3">
+                  {erroNoLink
+                    ? "Não foi possível abrir o arquivo agora. Tente de novo em instantes."
+                    : "Abrindo o arquivo..."}
+                </div>
+              ) : extensao === "pdf" ? (
+                <iframe
+                  src={link}
+                  title={document?.title ?? "Documento"}
+                  className="w-full !h-[94vh] md:max-h-[90vh]"
+                ></iframe>
+              ) : EXTENSOES_DE_IMAGEM.includes(extensao) ? (
                 <div className="flex items-center justify-center w-full h-full">
-                  <Image
-                    src={document?.content_url ?? ""}
+                  {/* eslint-disable-next-line @next/next/no-img-element -- link assinado e temporário, fora do otimizador do Next */}
+                  <img
+                    src={link}
                     alt={document?.title ?? ""}
-                    width={0}
-                    height={0}
-                    sizes="100vw"
                     style={{
                       maxWidth: "100%",
                       maxHeight: "100%",
-                      width: "auto",
-                      height: "auto",
                       objectFit: "contain",
                     }}
                   />
                 </div>
-              ) : null}
-              {document?.extension === "pdf" ? (
-                <iframe
-                  src={document?.content_url}
-                  className="w-full !h-[94vh] md:max-h-[90vh]"
-                ></iframe>
-              ) : null}
+              ) : (
+                <div className="flex flex-col items-center justify-center gap-3 w-full h-full p-8 text-center">
+                  <p className="text-[14px] text-tinta-3">
+                    Este tipo de arquivo não tem pré-visualização.
+                  </p>
+                  <a
+                    href={link}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[14px] font-semibold text-acao underline"
+                  >
+                    Baixar arquivo
+                  </a>
+                </div>
+              )}
             </div>
           </div>
         </DialogContent>

@@ -139,9 +139,18 @@ export class ServicesService {
     tipo: ServiceValueType,
     valores: { valueFixed?: number | null; valueDetail?: string | null },
   ): void {
-    if (tipo === ServiceValueType.FIXED && !valores.valueFixed) {
+    // Zero é válido: honorário só no êxito, descrito no valueDetail.
+    if (tipo === ServiceValueType.FIXED && valores.valueFixed == null) {
+      throw new BadRequestException('Informe o valor do serviço.');
+    }
+
+    if (
+      tipo === ServiceValueType.FIXED &&
+      Number(valores.valueFixed) === 0 &&
+      !valores.valueDetail?.trim()
+    ) {
       throw new BadRequestException(
-        'Serviço com valor fixo precisa do campo valueFixed',
+        'Serviço sem valor fixo precisa dizer como é cobrado (ex.: 30% no êxito).',
       );
     }
 

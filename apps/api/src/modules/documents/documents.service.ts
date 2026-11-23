@@ -36,6 +36,24 @@ const CAMPOS = {
   createdAt: true,
 } as const;
 
+/** O que a tela de treinamento mostra de cada material. */
+const CAMPOS_DO_CONHECIMENTO = {
+  id: true,
+  title: true,
+  type: true,
+  extension: true,
+  sizeBytes: true,
+  content: true,
+  vectorStatus: true,
+  vectorChunksCount: true,
+  vectorErrorMessage: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+/** Texto escrito na tela: acima disso, que venha como arquivo. */
+export const MAXIMO_TEXTO_DE_CONHECIMENTO = 50_000;
+
 /** Teto de upload. Acima disso, o processamento fica caro demais por arquivo. */
 const TAMANHO_MAXIMO = 20 * 1024 * 1024;
 
@@ -55,6 +73,9 @@ export class DocumentsService {
     const where = {
       officeId,
       deletedAt: null,
+      // Material de treinamento tem tela própria; misturá-lo aqui faria a
+      // política interna do escritório aparecer como documento de cliente.
+      knowledgeBase: false,
       ...(dto.customerId && { customerId: dto.customerId }),
       ...(dto.processId && { processId: dto.processId }),
       ...(dto.folderId && { folderId: dto.folderId }),
@@ -133,7 +154,13 @@ export class DocumentsService {
     customerId?: string;
     processId?: string;
     folderId?: string;
+    /** Material de treinamento da IA — não se vincula a cliente nem pasta */
+    knowledgeBase?: boolean;
   }) {
+    if (!params.arquivo?.buffer) {
+      throw new BadRequestException('Arquivo não enviado');
+    }
+
     if (params.arquivo.buffer.byteLength > TAMANHO_MAXIMO) {
       throw new BadRequestException('Arquivo acima de 20 MB');
     }
@@ -145,12 +172,18 @@ export class DocumentsService {
       mimetype: params.arquivo.mimetype,
     });
 
+    const conhecimento = params.knowledgeBase === true;
+
     const documento = await this.prisma.document.create({
       data: {
         officeId: params.officeId,
-        customerId: params.customerId,
-        processId: params.processId,
-        folderId: params.folderId,
+        ...(conhecimento
+          ? { knowledgeBase: true }
+          : {
+              customerId: params.customerId,
+              processId: params.processId,
+              folderId: params.folderId,
+            }),
         type: DocumentType.UPLOAD,
         title: params.title ?? params.arquivo.originalname,
         extension: params.arquivo.originalname.split('.').pop(),
@@ -176,8 +209,17 @@ export class DocumentsService {
   private async pedirIndexacao(
     officeId: string,
     documentId: string,
+    opcoes: { refazer?: boolean } = {},
   ): Promise<void> {
     try {
+      if (opcoes.refazer) {
+        // O jobId fixo torna o pedido idempotente — e por isso mesmo um job
+        // que falhou e ficou guardado engoliria o novo pedido em silêncio.
+        // Para refazer, o anterior sai primeiro.
+        const anterior = await this.indexacao.getJob(`documento-${documentId}`);
+        await anterior?.remove();
+      }
+
       await this.indexacao.add(
         'indexar',
         { officeId, documentId },
@@ -212,7 +254,8 @@ export class DocumentsService {
       where: {
         deletedAt: null,
         vectorStatus: DocumentVectorStatus.PENDING,
-        contentUrl: { not: null },
+        // Conhecimento escrito na tela não tem arquivo: o texto é o conteúdo
+        OR: [{ contentUrl: { not: null } }, { knowledgeBase: true }],
       },
       select: { id: true, officeId: true },
       orderBy: { createdAt: 'asc' },
@@ -273,12 +316,20 @@ export class DocumentsService {
       select: {
         id: true,
         contentUrl: true,
+        content: true,
         extension: true,
         customerId: true,
+        knowledgeBase: true,
       },
     });
 
-    if (!documento?.contentUrl) {
+    if (!documento) throw new NotFoundException('Documento não encontrado');
+
+    // Só o conhecimento escrito na tela é indexado pelo texto: o `content` de
+    // um documento de cliente é rascunho do editor, não o que foi enviado.
+    const textoDaTela = documento.knowledgeBase && !documento.contentUrl;
+
+    if (!documento.contentUrl && !textoDaTela) {
       throw new NotFoundException('Documento sem arquivo associado');
     }
 
@@ -288,8 +339,12 @@ export class DocumentsService {
     });
 
     try {
-      const conteudo = await this.storage.baixar(documento.contentUrl);
-      const texto = await extrairTexto(conteudo, documento.extension);
+      const texto = documento.contentUrl
+        ? await extrairTexto(
+            await this.storage.baixar(documento.contentUrl),
+            documento.extension,
+          )
+        : (documento.content ?? '');
 
       if (texto.trim().length === 0) {
         // Imagem escaneada sem OCR, por exemplo. Não é erro — é um documento
@@ -311,6 +366,7 @@ export class DocumentsService {
         documentId: id,
         customerId: documento.customerId ?? undefined,
         trechos,
+        tipo: documento.knowledgeBase ? 'knowledge' : 'document',
       });
 
       await this.prisma.document.update({
@@ -365,6 +421,132 @@ export class DocumentsService {
       where: { id },
       data: { deletedAt: new Date() },
     });
+  }
+
+  /** Material de treinamento do escritório, do mais novo para o mais antigo. */
+  listarConhecimento(officeId: string) {
+    return this.prisma.document.findMany({
+      where: { officeId, knowledgeBase: true, deletedAt: null },
+      select: CAMPOS_DO_CONHECIMENTO,
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+  }
+
+  /**
+   * Conhecimento escrito direto na tela, sem arquivo.
+   *
+   * Vai pelo mesmo caminho do upload — nasce PENDING e o worker indexa —
+   * para que texto e arquivo tenham um só jeito de chegar ao Qdrant.
+   */
+  async criarConhecimentoEmTexto(
+    officeId: string,
+    dados: { title: string; content: string },
+  ) {
+    const documento = await this.prisma.document.create({
+      data: {
+        officeId,
+        knowledgeBase: true,
+        type: DocumentType.CREATE,
+        title: dados.title.trim(),
+        content: dados.content,
+        extension: 'txt',
+        vectorStatus: DocumentVectorStatus.PENDING,
+      },
+      select: CAMPOS_DO_CONHECIMENTO,
+    });
+
+    await this.pedirIndexacao(officeId, documento.id);
+
+    return documento;
+  }
+
+  /**
+   * Edita um material de treinamento.
+   *
+   * O texto só muda no que foi escrito na tela; o de arquivo vem do arquivo.
+   * Mudou o texto, os trechos antigos saem do índice antes de reindexar —
+   * senão a IA seguiria citando a versão anterior.
+   */
+  async atualizarConhecimento(
+    officeId: string,
+    id: string,
+    dados: { title?: string; content?: string },
+  ) {
+    const atual = await this.prisma.document.findFirst({
+      where: { id, officeId, knowledgeBase: true, deletedAt: null },
+      select: { id: true, content: true, contentUrl: true },
+    });
+
+    if (!atual) throw new NotFoundException('Material não encontrado');
+
+    if (dados.content !== undefined && atual.contentUrl) {
+      throw new BadRequestException(
+        'O texto de um arquivo não pode ser editado. Envie o arquivo novo.',
+      );
+    }
+
+    const conteudoMudou =
+      dados.content !== undefined && dados.content !== atual.content;
+
+    if (conteudoMudou) {
+      await this.rag.removerDocumento(officeId, id);
+    }
+
+    const documento = await this.prisma.document.update({
+      where: { id },
+      data: {
+        ...(dados.title !== undefined && { title: dados.title.trim() }),
+        ...(conteudoMudou && {
+          content: dados.content,
+          vectorStatus: DocumentVectorStatus.PENDING,
+          vectorChunksCount: 0,
+          vectorErrorMessage: null,
+        }),
+      },
+      select: CAMPOS_DO_CONHECIMENTO,
+    });
+
+    if (conteudoMudou) {
+      await this.pedirIndexacao(officeId, id, { refazer: true });
+    }
+
+    return documento;
+  }
+
+  /** Recoloca na fila um material cuja indexação falhou. */
+  async reindexarConhecimento(officeId: string, id: string) {
+    const atual = await this.prisma.document.findFirst({
+      where: { id, officeId, knowledgeBase: true, deletedAt: null },
+      select: { id: true },
+    });
+
+    if (!atual) throw new NotFoundException('Material não encontrado');
+
+    const documento = await this.prisma.document.update({
+      where: { id },
+      data: {
+        vectorStatus: DocumentVectorStatus.PENDING,
+        vectorErrorMessage: null,
+      },
+      select: CAMPOS_DO_CONHECIMENTO,
+    });
+
+    await this.pedirIndexacao(officeId, id, { refazer: true });
+
+    return documento;
+  }
+
+  /** Remove um material: some do índice na hora, do banco por exclusão lógica. */
+  async removerConhecimento(officeId: string, id: string): Promise<void> {
+    const atual = await this.prisma.document.findFirst({
+      where: { id, officeId, knowledgeBase: true, deletedAt: null },
+      select: { id: true },
+    });
+
+    if (!atual) throw new NotFoundException('Material não encontrado');
+
+    await this.remover(officeId, id);
   }
 
   /** Documentos cuja indexação falhou — para que a falha seja visível. */

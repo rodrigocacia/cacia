@@ -1,6 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { MarkAuthor, MarkCategory, MarkType } from '@cacia/database';
 import { PrismaService } from '@/infra/prisma/prisma.service';
+import { AvisosService } from '@/modules/avisos/avisos.service';
+import { paraEquipe } from '@/modules/avisos/textos';
 import { LlmService } from '../llm.service';
 import type { UsoDeIa } from '../consumo/consumo-de-ia.service';
 import { MemoriaService } from './memoria.service';
@@ -48,6 +50,7 @@ export class ExtracaoDeFatosService {
     private readonly prisma: PrismaService,
     private readonly memoria: MemoriaService,
     private readonly llm: LlmService,
+    private readonly avisos: AvisosService,
   ) {}
 
   async extrairDoTurno(params: {
@@ -138,8 +141,17 @@ export class ExtracaoDeFatosService {
         title: fato.conteudo.slice(0, 120),
         description: fato.conteudo,
       },
-      select: { id: true },
+      select: { id: true, category: true },
     });
+
+    // Só feedback avisa: endereço e preferência são memória da IA, não
+    // novidade para a equipe — avisar cada um seria ruído a cada conversa.
+    if (anotacao.category === MarkCategory.FEEDBACK) {
+      await this.avisarFeedback(params, fato.conteudo).catch(() => {
+        // O fato já está gravado; o aviso é acessório (AvisosService registra
+        // as próprias falhas, e a busca do nome falhar não muda o que fazer).
+      });
+    }
 
     await this.memoria.indexarFato({
       markId: anotacao.id,
@@ -148,6 +160,37 @@ export class ExtracaoDeFatosService {
       conteudo: fato.conteudo,
       customerId: params.customerId,
       leadId: params.leadId,
+    });
+  }
+
+  private async avisarFeedback(
+    params: { officeId: string; customerId?: string; leadId?: string },
+    texto: string,
+  ): Promise<void> {
+    const ehCliente = Boolean(params.customerId);
+
+    const contato = ehCliente
+      ? await this.prisma.customer.findFirst({
+          where: { id: params.customerId, officeId: params.officeId },
+          select: { name: true },
+        })
+      : params.leadId
+        ? await this.prisma.lead.findFirst({
+            where: { id: params.leadId, officeId: params.officeId },
+            select: { name: true },
+          })
+        : null;
+
+    await this.avisos.avisarEquipe({
+      officeId: params.officeId,
+      chave: ehCliente
+        ? 'notifyLawyerNewMarkCustomer'
+        : 'notifyLawyerNewMarkLead',
+      texto: paraEquipe.feedback({
+        nome: contato?.name ?? 'Contato',
+        tipo: ehCliente ? 'cliente' : 'lead',
+        texto,
+      }),
     });
   }
 }

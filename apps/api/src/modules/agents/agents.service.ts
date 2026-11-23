@@ -9,6 +9,7 @@ const CAMPOS = {
   gender: true,
   style: true,
   greeting: true,
+  instructions: true,
   createdAt: true,
 } as const;
 
@@ -47,7 +48,13 @@ export class AgentsService {
 
     return this.prisma.agent.update({
       where: { id },
-      data: dto,
+      data: {
+        ...dto,
+        // Vazio vira null: "sem orientações" tem um só jeito de ser gravado
+        ...(dto.instructions !== undefined && {
+          instructions: dto.instructions.trim() || null,
+        }),
+      },
       select: CAMPOS,
     });
   }

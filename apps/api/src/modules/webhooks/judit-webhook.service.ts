@@ -4,6 +4,8 @@ import {
   ProcessUpdateStatus,
   type Prisma,
 } from '@cacia/database';
+import { AvisosService } from '@/modules/avisos/avisos.service';
+import { paraContato, paraEquipe } from '@/modules/avisos/textos';
 import { PrismaService } from '@/infra/prisma/prisma.service';
 
 export interface AndamentoJudit {
@@ -126,7 +128,10 @@ function normalizar(evento: EventoJudit): EventoNormalizado {
 export class JuditWebhookService {
   private readonly logger = new Logger(JuditWebhookService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly avisos: AvisosService,
+  ) {}
 
   async processar(evento: EventoJudit): Promise<void> {
     try {
@@ -282,6 +287,13 @@ export class JuditWebhookService {
 
     if (validos.length === 0) return;
 
+    // Processo sem andamento nenhum ainda: é a carga inicial do histórico,
+    // não novidade. Avisar o cliente de "nova movimentação" por andamentos de
+    // anos atrás seria alarme falso.
+    const cargaInicial =
+      (await this.prisma.progress.count({ where: { processId, officeId } })) ===
+      0;
+
     const { count } = await this.prisma.progress.createMany({
       data: validos.map((a) => ({
         officeId,
@@ -300,24 +312,28 @@ export class JuditWebhookService {
 
     this.logger.log(`${count} andamento(s) novo(s) no processo ${processId}`);
 
-    await this.notificar(processId, officeId, count);
+    await this.notificar(processId, officeId, count, cargaInicial);
   }
 
   private async notificar(
     processId: string,
     officeId: string,
     quantidade: number,
+    cargaInicial: boolean,
   ): Promise<void> {
     const processo = await this.prisma.process.findUnique({
       where: { id: processId },
       select: {
         number: true,
+        customerId: true,
         customer: { select: { name: true } },
         office: { select: { ownerId: true } },
       },
     });
 
     if (!processo) return;
+
+    // O sino continua independente das chaves: elas são do WhatsApp.
 
     await this.prisma.notification.create({
       data: {
@@ -328,6 +344,31 @@ export class JuditWebhookService {
         typeTitle: `${processo.number.slice(0, 8)}… (${processo.customer.name})`,
         typeDetail: `${quantidade} novo(s) andamento(s)`,
       },
+    });
+
+    if (cargaInicial) return;
+
+    await this.avisos.avisarEquipe({
+      officeId,
+      chave: 'notifyLawyerUpdateProcess',
+      texto: paraEquipe.andamentos({
+        numero: processo.number,
+        cliente: processo.customer.name,
+        quantidade,
+      }),
+    });
+
+    // Para o cliente vai só o aviso de que houve movimentação, sem o teor:
+    // o andamento cru do tribunal precisa da leitura do advogado antes. Se o
+    // cliente responder, a IA consulta o processo pela ferramenta.
+    await this.avisos.avisarContato({
+      officeId,
+      chave: 'notifyClientUpdateProcess',
+      customerId: processo.customerId,
+      texto: paraContato.movimentacaoNoProcesso({
+        nome: processo.customer.name,
+        numero: processo.number,
+      }),
     });
   }
 }

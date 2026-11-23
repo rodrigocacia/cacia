@@ -1,18 +1,10 @@
-import { getConnection } from "@/http/connection/get-connection"
 import { Steps } from "./steps"
-import { getQrCode } from "@/http/connection/qr-code"
-import { isConnectionWorking } from "@/utils/connection-status"
 
-export default async function SignIn() {
-  const connection = await getConnection()
-
-  let qrCode = null
-
-  try {
-    if (connection && !isConnectionWorking(connection)) {
-      qrCode = await getQrCode({ connectionId: connection._id })
-    }
-  } catch {}
-
-  return <Steps qrCode={qrCode} />
+/**
+ * O QR Code não é buscado aqui: pedir o QR reinicia uma sessão parada, e isso
+ * não pode acontecer só porque alguém abriu a página. O passo de WhatsApp
+ * busca o QR quando o usuário pede.
+ */
+export default function SignIn() {
+  return <Steps qrCode={null} />
 }

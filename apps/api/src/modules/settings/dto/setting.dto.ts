@@ -9,13 +9,17 @@ import { IsBoolean, IsOptional } from 'class-validator';
 export class AtualizarConfiguracaoDto {
   @IsOptional() @IsBoolean() notifyClientNewEvent?: boolean;
   @IsOptional() @IsBoolean() notifyClientUpdateProcess?: boolean;
+  @IsOptional() @IsBoolean() notifyClientEventReminder?: boolean;
+  @IsOptional() @IsBoolean() notifyClientEventChanged?: boolean;
 
   @IsOptional() @IsBoolean() notifyLawyerNewLead?: boolean;
+  @IsOptional() @IsBoolean() notifyLawyerHandoff?: boolean;
   @IsOptional() @IsBoolean() notifyLawyerNewCustomer?: boolean;
   @IsOptional() @IsBoolean() notifyLawyerNewMarkLead?: boolean;
   @IsOptional() @IsBoolean() notifyLawyerNewMarkCustomer?: boolean;
   @IsOptional() @IsBoolean() notifyLawyerNewDocument?: boolean;
   @IsOptional() @IsBoolean() notifyLawyerNewEvent?: boolean;
+  @IsOptional() @IsBoolean() notifyLawyerEventReminder?: boolean;
   @IsOptional() @IsBoolean() notifyLawyerUpdateProcess?: boolean;
   @IsOptional() @IsBoolean() notifyLawyerUpdateSystem?: boolean;
 

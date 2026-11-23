@@ -9,7 +9,8 @@ import { zodResolver } from "@hookform/resolvers/zod"
 
 import { SettinFormData, settingFormSchema } from "@/schemas/setting"
 import { Button } from "@/components/ui/custom-button"
-import { LinhaNotificacao } from "./components/linha-notificacao"
+import { GruposDeAvisos } from "./components/grupos-de-avisos"
+import { CHAVES_DE_AVISO } from "@/constants/avisos"
 import { useConnection } from "@/http/hooks/connection"
 import { isConnectionWorking } from "@/utils/connection-status"
 import { useSetting } from "@/http/hooks/setting"
@@ -38,48 +39,19 @@ export function AdministratorDetail() {
   })
 
   useEffect(() => {
-    if (settings.length > 0) {
-      reset({
-        n_w_c_new_event: settings[0]?.n_w_c_new_event ?? false,
-        n_w_c_update_process: settings[0]?.n_w_c_update_process ?? false,
-        n_w_a_new_lead: settings[0]?.n_w_a_new_lead ?? false,
-        n_w_a_new_mark_lead: settings[0]?.n_w_a_new_mark_lead ?? false,
-        n_w_a_new_mark_customer: settings[0]?.n_w_a_new_mark_customer ?? false,
-        n_w_a_new_event: settings[0]?.n_w_a_new_event ?? false,
-        n_w_a_update_process: settings[0]?.n_w_a_update_process ?? false,
-        n_w_a_update_system: settings[0]?.n_w_a_update_system ?? false,
-      })
-    }
+    const atual = settings[0]
+    if (!atual) return
+
+    reset(
+      Object.fromEntries(
+        CHAVES_DE_AVISO.map((chave) => [chave, atual[chave] ?? false])
+      ) as SettinFormData
+    )
   }, [reset, settings])
 
   const onSubmit: SubmitHandler<SettinFormData> = async (data) => {
     try {
-      const {
-        n_w_c_new_event,
-        n_w_c_update_process,
-        n_w_a_new_lead,
-        n_w_a_new_mark_lead,
-        n_w_a_new_mark_customer,
-        n_w_a_new_event,
-        n_w_a_update_process,
-        n_w_a_update_system,
-      } = data
-
-      const credentials = {
-        n_w_c_new_event,
-        n_w_c_update_process,
-        n_w_a_new_lead,
-        n_w_a_new_mark_lead,
-        n_w_a_new_mark_customer,
-        n_w_a_new_event,
-        n_w_a_update_process,
-        n_w_a_update_system,
-      }
-
-      const result = await updateSetting({
-        setting_id: settings[0]._id,
-        ...credentials,
-      })
+      const result = await updateSetting(data)
 
       if (!result.success) {
         setHasError(true)
@@ -113,65 +85,7 @@ export function AdministratorDetail() {
         }
       >
         <div className="flex flex-col gap-8">
-          <section className="flex flex-col gap-4">
-            <h3 className="rotulo">Para clientes</h3>
-            <div className="flex flex-col">
-              <LinhaNotificacao
-                name="n_w_c_new_event"
-                control={control}
-                title="Novo evento"
-                description="Envie alertas de novos eventos que incluem os clientes"
-              />
-              <LinhaNotificacao
-                name="n_w_c_update_process"
-                control={control}
-                title="Atualização processual"
-                description="Envie alertas de novas atualizações aos processos dos clientes"
-              />
-            </div>
-          </section>
-
-          <section className="flex flex-col gap-4 border-t border-filete pt-7">
-            <h3 className="rotulo">Para administradores</h3>
-            <div className="flex flex-col">
-              <LinhaNotificacao
-                name="n_w_a_new_lead"
-                control={control}
-                title="Novo atendimento de lead"
-                description="Receba alertas de novos leads sendo atendidos"
-              />
-              <LinhaNotificacao
-                name="n_w_a_new_mark_lead"
-                control={control}
-                title="Novo feedback de lead"
-                description="Receba alertas de feedbacks coletados em atendimentos de leads"
-              />
-              <LinhaNotificacao
-                name="n_w_a_new_mark_customer"
-                control={control}
-                title="Novo feedback de cliente"
-                description="Receba alertas de feedbacks coletados em atendimentos com clientes"
-              />
-              <LinhaNotificacao
-                name="n_w_a_new_event"
-                control={control}
-                title="Novo evento"
-                description="Receba alertas de novos eventos"
-              />
-              <LinhaNotificacao
-                name="n_w_a_update_process"
-                control={control}
-                title="Atualização processual"
-                description="Receba alertas de novas atualizações aos processos dos clientes"
-              />
-              <LinhaNotificacao
-                name="n_w_a_update_system"
-                control={control}
-                title="Atualizações do sistema"
-                description="Receba alertas sobre melhorias da plataforma"
-              />
-            </div>
-          </section>
+          <GruposDeAvisos control={control} />
 
           <RodapeDoCartao>
             <Button

@@ -160,8 +160,8 @@ export function PersonalData({ nextStep, close, editando }: PersonalData) {
         {typeDocument === "CNPJ" && (
           <Input
             {...register("legal_name")}
-            label="Nome ou nome fantasia"
-            placeholder="Insira o nome completo ou nome fantasia..."
+            label="Razão social"
+            placeholder="Insira a razão social da empresa..."
             iconName="build"
             autoComplete="organization"
             error={errors?.legal_name}
@@ -171,8 +171,8 @@ export function PersonalData({ nextStep, close, editando }: PersonalData) {
         {typeDocument === "CNPJ" && (
           <Input
             {...register("trade_name")}
-            label="Razão social"
-            placeholder="Insira a razão social da em empresa..."
+            label="Nome fantasia"
+            placeholder="Insira o nome fantasia..."
             iconName="build"
             autoComplete="organization"
             error={errors?.trade_name}

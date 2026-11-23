@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { QdrantModule } from '@/integrations/qdrant/qdrant.module';
+import { AvisosModule } from '@/modules/avisos/avisos.module';
 import { LeadsModule } from '@/modules/leads/leads.module';
 import { TagsModule } from '@/modules/tags/tags.module';
 import { provedorDeepSeek, provedorOpenAI } from './cliente-openai';
@@ -24,7 +25,8 @@ import { RagService } from './rag/rag.service';
   // LeadsModule e TagsModule porque as ferramentas de funil escrevem pelo
   // servico, nao pelo Prisma: e la que a projecao do status e o registro no
   // historico acontecem.
-  imports: [QdrantModule, LeadsModule, TagsModule],
+  // AvisosModule: pedido de atendente humano e feedback avisam a equipe.
+  imports: [QdrantModule, LeadsModule, TagsModule, AvisosModule],
   providers: [
     provedorOpenAI,
     provedorDeepSeek,
