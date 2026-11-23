@@ -9,6 +9,7 @@ import {
   MessageType,
   WahaSessionStatus,
 } from '@cacia/database';
+import { ehEnderecoDeTransmissao } from '@/common/whatsapp/endereco-de-transmissao';
 import { PrismaService } from '@/infra/prisma/prisma.service';
 import { StorageService } from '@/infra/storage/storage.service';
 import { WahaService, type ConfigWaha } from '@/integrations/waha/waha.service';
@@ -150,6 +151,17 @@ export class WahaWebhookService {
     const payload = evento.payload;
 
     if (!payload) return;
+
+    // Status de contato, lista de transmissão e canal não são conversa. O
+    // status chega como mensagem de `status@broadcast`; se passasse, a IA
+    // "responderia" para esse endereço, o que publica no status do escritório.
+    if (
+      ehEnderecoDeTransmissao(payload.from) ||
+      ehEnderecoDeTransmissao(payload.to)
+    ) {
+      return;
+    }
+
     if (!payload.body && !payload.hasMedia) return;
 
     // O WAHA reentrega o evento quando a resposta demora; o id impede que a
