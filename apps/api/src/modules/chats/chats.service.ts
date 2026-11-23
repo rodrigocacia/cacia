@@ -29,6 +29,7 @@ const CAMPOS = {
   type: true,
   status: true,
   userName: true,
+  contactPictureUrl: true,
   audioReply: true,
   agentId: true,
   customerId: true,

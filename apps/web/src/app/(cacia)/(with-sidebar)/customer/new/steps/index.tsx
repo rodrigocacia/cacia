@@ -72,9 +72,13 @@ function FormComponent({
     }
 
     if (lead) {
+      // reset troca TODOS os valores: sem type_document o campo de documento
+      // aparecia como CNPJ com "Pessoa física" marcado.
       methods.reset({
+        type_document: "CPF",
         name: lead.name,
-        remotejid: lead.remotejid,
+        remotejid: lead.remotejid?.replace(/@.*$/, "") ?? "",
+        email: lead.email ?? "",
       })
     }
   }, [customer, lead, methods])

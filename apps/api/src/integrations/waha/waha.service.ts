@@ -30,12 +30,14 @@ const EVENTOS_PADRAO = ['message.any', 'message.ack', 'session.status'];
 export class WahaService {
   private readonly logger = new Logger(WahaService.name);
   private readonly padrao: ConfigWaha;
+  private readonly tokenDoWebhook: string;
 
   constructor(private readonly config: ConfigService) {
     this.padrao = {
       apiUrl: this.config.get<string>('WAHA_API_URL') ?? '',
       apiKey: this.config.get<string>('WAHA_API_KEY') ?? '',
     };
+    this.tokenDoWebhook = this.config.get<string>('CACIA_TOOL_API_KEY') ?? '';
 
     if (!this.padrao.apiUrl || !this.padrao.apiKey) {
       this.logger.warn('WAHA_API_URL ou WAHA_API_KEY ausentes');
@@ -56,22 +58,66 @@ export class WahaService {
    */
   criarSessao(
     nome: string,
-    opcoes: { webhook: WebhookWaha; proxy?: ProxyWaha },
+    opcoes: { webhook: WebhookWaha; proxy?: ProxyWaha; iniciar?: boolean },
     config = this.padrao,
   ): Promise<SessaoWaha> {
     return this.chamar<SessaoWaha>('POST', '/api/sessions', config, {
       name: nome,
-      start: true,
-      config: {
-        webhooks: [
-          {
-            url: opcoes.webhook.url,
-            events: opcoes.webhook.events ?? EVENTOS_PADRAO,
-          },
-        ],
-        ...(opcoes.proxy && { proxy: opcoes.proxy }),
-      },
+      // Sessão iniciada sem ninguém ler o QR expira e vira FAILED em poucos
+      // minutos; por isso só inicia quando o usuário pede o QR.
+      start: opcoes.iniciar ?? true,
+      config: this.montarConfig(opcoes.webhook, opcoes.proxy),
     });
+  }
+
+  /**
+   * Regrava a configuração da sessão (webhook e proxy).
+   *
+   * O PUT do WAHA substitui a configuração inteira: o que não for enviado
+   * some. Por isso o webhook vai sempre junto, mesmo quando só o proxy muda.
+   */
+  atualizarSessao(
+    nome: string,
+    opcoes: { webhook: WebhookWaha; proxy?: ProxyWaha },
+    config = this.padrao,
+  ): Promise<SessaoWaha> {
+    return this.chamar<SessaoWaha>('PUT', `/api/sessions/${nome}`, config, {
+      name: nome,
+      config: this.montarConfig(opcoes.webhook, opcoes.proxy),
+    });
+  }
+
+  /** Código de 8 caracteres para conectar pelo número, sem ler QR. */
+  pedirCodigoDePareamento(
+    nome: string,
+    telefone: string,
+    config = this.padrao,
+  ): Promise<{ code: string }> {
+    return this.chamar<{ code: string }>(
+      'POST',
+      `/api/${nome}/auth/request-code`,
+      config,
+      { phoneNumber: telefone.replace(/\D/g, '') },
+    );
+  }
+
+  /**
+   * O endpoint de webhook da API recusa (403) chamada sem o token no
+   * cabeçalho; sem `customHeaders`, nenhuma mensagem recebida chegava.
+   */
+  private montarConfig(webhook: WebhookWaha, proxy?: ProxyWaha) {
+    return {
+      webhooks: [
+        {
+          url: webhook.url,
+          events: webhook.events ?? EVENTOS_PADRAO,
+          customHeaders: [
+            { name: 'X-Webhook-Token', value: this.tokenDoWebhook },
+          ],
+        },
+      ],
+      ...(proxy && { proxy }),
+    };
   }
 
   obterSessao(nome: string, config = this.padrao): Promise<SessaoWaha> {
@@ -109,10 +155,17 @@ export class WahaService {
     return this.chamar<void>('DELETE', `/api/sessions/${nome}`, config);
   }
 
-  obterQrCode(nome: string, config = this.padrao): Promise<{ value?: string }> {
-    return this.chamar<{ value?: string }>(
+  /**
+   * QR de pareamento como imagem. Sem `Accept: application/json` o WAHA
+   * devolve o PNG cru; com ele, o mesmo PNG em base64 dentro de um JSON.
+   */
+  obterQrCode(
+    nome: string,
+    config = this.padrao,
+  ): Promise<{ mimetype: string; data: string }> {
+    return this.chamar<{ mimetype: string; data: string }>(
       'GET',
-      `/api/${nome}/auth/qr`,
+      `/api/${nome}/auth/qr?format=image`,
       config,
     );
   }
@@ -137,6 +190,29 @@ export class WahaService {
 
     await this.pararSessao(nome, config).catch(() => undefined);
     await this.iniciarSessao(nome, config);
+  }
+
+  /**
+   * Link da foto de perfil do contato, ou null quando ele não tem foto ou a
+   * esconde. O link é do próprio WhatsApp e expira em alguns dias.
+   */
+  async obterFotoDoPerfil(
+    sessao: string,
+    contato: string,
+    config = this.padrao,
+  ): Promise<string | null> {
+    const consulta = new URLSearchParams({
+      contactId: this.normalizarDestino(contato),
+      session: sessao,
+    });
+
+    const resposta = await this.chamar<{ profilePictureURL?: string | null }>(
+      'GET',
+      `/api/contacts/profile-picture?${consulta.toString()}`,
+      config,
+    );
+
+    return resposta?.profilePictureURL || null;
   }
 
   /**
@@ -264,6 +340,7 @@ export class WahaService {
       method: metodo,
       headers: {
         'Content-Type': 'application/json',
+        Accept: 'application/json',
         'X-Api-Key': config.apiKey,
       },
       ...(corpo !== undefined && { body: JSON.stringify(corpo) }),

@@ -12,6 +12,8 @@ import {
   type StatusDaConversa,
 } from "@/http/crm/conversas"
 
+import { FotoDoContato } from "./foto-do-contato"
+
 export type Aba = "todas" | StatusDaConversa
 
 export const ABAS: { valor: Aba; rotulo: string }[] = [
@@ -64,21 +66,6 @@ export function esperandoResposta(conversa: Conversa): boolean {
   return (
     conversa.status === "PENDING" &&
     (ultima?.sender === "LEAD" || ultima?.sender === "CUSTOMER")
-  )
-}
-
-function Iniciais({ nome }: { nome: string }) {
-  const iniciais = nome
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase())
-    .join("")
-
-  return (
-    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-nevoa text-xs font-semibold text-turquesa-profundo">
-      {iniciais || "?"}
-    </span>
   )
 }
 
@@ -177,7 +164,10 @@ export function ListaDeConversas({
                         : "border-transparent hover:bg-[#F4F2ED]"
                     )}
                   >
-                    <Iniciais nome={nome} />
+                    <FotoDoContato
+                      nome={nome}
+                      foto={conversa.contactPictureUrl}
+                    />
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-baseline justify-between gap-2">

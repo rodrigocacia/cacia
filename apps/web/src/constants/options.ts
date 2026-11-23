@@ -72,6 +72,7 @@ export const areaOptions = [
   { value: ServiceArea.LABOR, label: "Trabalho" },
   { value: ServiceArea.MILITARY, label: "Militar" },
   { value: ServiceArea.NOTARIAL, label: "Notarial" },
+  { value: ServiceArea.SOCIAL_SECURITY, label: "Previdenciário" },
   { value: ServiceArea.REAL_ESTATE, label: "Imobiliário" },
   { value: ServiceArea.TAX, label: "Tributário" },
   { value: ServiceArea.OTHER, label: "Outro" },

@@ -26,6 +26,7 @@ function montar(
     statusDaConversa?: ChatStatus;
     /** Resultado de message.findFirst: mensagem já gravada ou eco. */
     mensagemExistente?: { id: string } | null;
+    chatDoContato?: { userName: string | null; contactPictureAt: Date | null };
   } = {},
 ) {
   const criarLead = vi.fn().mockResolvedValue({ id: 'lead-novo' });
@@ -43,6 +44,7 @@ function montar(
       findFirst: vi.fn().mockResolvedValue(opcoes.leadExistente ?? null),
       create: criarLead,
       update: vi.fn().mockResolvedValue({ id: 'lead-restaurado' }),
+      updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     leadStageHistory: { create: registrarEtapa },
     message: {
@@ -50,14 +52,28 @@ function montar(
       update: vi.fn(),
       updateMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
-    chat: { update: vi.fn() },
+    chat: {
+      update: vi.fn(),
+      findUnique: vi
+        .fn()
+        .mockResolvedValue(
+          opcoes.chatDoContato ?? { userName: null, contactPictureAt: null },
+        ),
+    },
   } as unknown as PrismaService;
 
   const resolverLid = vi
     .fn()
     .mockResolvedValue(opcoes.lidResolvido ?? '5511999998888');
   const baixarMidia = vi.fn().mockResolvedValue(Buffer.from('arquivo'));
-  const waha = { resolverLid, baixarMidia } as unknown as WahaService;
+  const obterFotoDoPerfil = vi
+    .fn()
+    .mockResolvedValue('https://pps.whatsapp.net/foto.jpg');
+  const waha = {
+    resolverLid,
+    baixarMidia,
+    obterFotoDoPerfil,
+  } as unknown as WahaService;
 
   const storage = {
     enviar: vi.fn().mockResolvedValue({
@@ -104,6 +120,7 @@ function montar(
     storage,
     baixarMidia,
     resolverLid,
+    obterFotoDoPerfil,
     criarLead,
     registrarEtapa,
     etapaInicial,
@@ -129,6 +146,68 @@ function mensagem(extra: Record<string, unknown> = {}): EventoWahaDto {
 }
 
 describe('WahaWebhookService', () => {
+  describe('nome e foto do perfil do contato', () => {
+    it('usa o nome do perfil que o GOWS manda em Info.PushName', async () => {
+      const { servico, criarLead } = montar();
+
+      await servico.processar(
+        ESCRITORIO,
+        mensagem({ _data: { Info: { PushName: 'Maria Souza' } } }),
+      );
+
+      const dados = (criarLead.mock.calls[0][0] as { data: { name: string } })
+        .data;
+      expect(dados.name).toBe('Maria Souza');
+    });
+
+    it('troca o nome do lead só enquanto ele ainda é o número', async () => {
+      const { servico, prisma } = montar({ leadExistente: { id: 'lead-1' } });
+
+      await servico.processar(
+        ESCRITORIO,
+        mensagem({ _data: { Info: { PushName: 'Maria Souza' } } }),
+      );
+
+      await vi.waitFor(() => {
+        expect(prisma.lead.updateMany).toHaveBeenCalled();
+      });
+      const { where, data } = vi.mocked(prisma.lead.updateMany).mock
+        .calls[0][0] as {
+        where: { id: string; name: { in: string[] } };
+        data: { name: string };
+      };
+      expect(where.id).toBe('lead-1');
+      expect(where.name.in).toContain('5511999998888');
+      expect(data.name).toBe('Maria Souza');
+    });
+
+    it('guarda a foto do perfil na conversa', async () => {
+      const { servico, prisma, obterFotoDoPerfil } = montar();
+
+      await servico.processar(ESCRITORIO, mensagem());
+
+      await vi.waitFor(() => {
+        expect(prisma.chat.update).toHaveBeenCalled();
+      });
+      expect(obterFotoDoPerfil).toHaveBeenCalledOnce();
+      const { data } = vi.mocked(prisma.chat.update).mock.calls[0][0] as {
+        data: { contactPictureUrl: string };
+      };
+      expect(data.contactPictureUrl).toBe('https://pps.whatsapp.net/foto.jpg');
+    });
+
+    it('não busca a foto de novo no mesmo dia', async () => {
+      const { servico, obterFotoDoPerfil } = montar({
+        chatDoContato: { userName: 'Maria', contactPictureAt: new Date() },
+      });
+
+      await servico.processar(ESCRITORIO, mensagem());
+      await new Promise((resolver) => setTimeout(resolver, 10));
+
+      expect(obterFotoDoPerfil).not.toHaveBeenCalled();
+    });
+  });
+
   describe('mensagens que saem do número do escritório', () => {
     function doCelular(extra: Record<string, unknown> = {}) {
       return {

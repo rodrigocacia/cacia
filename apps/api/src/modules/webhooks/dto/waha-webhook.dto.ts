@@ -11,6 +11,11 @@ export interface PayloadMensagemWaha {
   caption?: string;
   hasMedia?: boolean;
   notifyName?: string;
+  /**
+   * Dados crus do motor. No GOWS o nome do perfil do contato vem em
+   * `Info.PushName`, não em `notifyName`.
+   */
+  _data?: { Info?: { PushName?: string }; notifyName?: string };
   participant?: string;
   media?: { url?: string; mimetype?: string; filename?: string };
   status?: string;

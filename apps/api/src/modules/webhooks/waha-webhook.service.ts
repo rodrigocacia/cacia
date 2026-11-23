@@ -26,6 +26,19 @@ import type {
 /** Quanto tempo depois do envio o eco de uma mensagem ainda é esperado. */
 const JANELA_DO_ECO_MS = 2 * 60 * 1000;
 
+/** O link da foto do WhatsApp expira em alguns dias; renova uma vez por dia. */
+const VALIDADE_DA_FOTO_MS = 24 * 60 * 60 * 1000;
+
+/** Nome do perfil do contato; o lugar varia conforme o motor do WAHA. */
+function nomeDoPerfil(payload: PayloadMensagemWaha): string | undefined {
+  const nome =
+    payload.notifyName ??
+    payload._data?.Info?.PushName ??
+    payload._data?.notifyName;
+
+  return nome?.trim() || undefined;
+}
+
 /** Ordem dos estados de entrega: um evento atrasado nunca faz voltar. */
 const ESTADO_PELO_ACK: Record<number, MessageStatus> = {
   1: MessageStatus.SENT,
@@ -182,17 +195,19 @@ export class WahaWebhookService {
     // criaria um lead com o identificador do grupo em vez de uma pessoa.
     if (remetente.includes('@g.us')) return;
 
+    const nome = nomeDoPerfil(payload);
+
     const contato = await this.encontrarOuCriarContato(
       officeId,
       remetente,
-      payload.notifyName,
+      nome,
     );
 
     const chat = await this.chats.encontrarOuCriar({
       officeId,
       leadId: contato.leadId,
       customerId: contato.customerId,
-      nomeContato: payload.notifyName,
+      nomeContato: nome,
     });
 
     await this.chats.registrarMensagem({
@@ -213,6 +228,83 @@ export class WahaWebhookService {
       connectionId: conexao.id,
       para: remetente,
       status: chat.status,
+    });
+
+    // Fora do caminho da resposta: foto e nome são enfeite, não podem atrasar
+    // nem derrubar o atendimento.
+    void this.atualizarPerfilDoContato({
+      sessao: evento.session,
+      conexao,
+      chatId: chat.id,
+      leadId: contato.leadId,
+      remetente,
+      nome,
+    }).catch((erro: unknown) =>
+      this.logger.warn(
+        `Perfil do contato não atualizado: ${
+          erro instanceof Error ? erro.message : 'erro'
+        }`,
+      ),
+    );
+  }
+
+  /**
+   * Nome e foto do perfil do WhatsApp.
+   *
+   * O nome só substitui o do lead enquanto ele ainda é o número (como o lead
+   * nasce quando o WhatsApp não manda nome): um nome digitado pela equipe
+   * nunca é sobrescrito.
+   */
+  private async atualizarPerfilDoContato(params: {
+    sessao: string;
+    conexao: Conexao;
+    chatId: string;
+    leadId?: string;
+    remetente: string;
+    nome?: string;
+  }): Promise<void> {
+    const { sessao, conexao, chatId, leadId, remetente, nome } = params;
+    const formas = this.formasDoNumero(remetente);
+
+    if (nome && leadId) {
+      await this.prisma.lead.updateMany({
+        where: { id: leadId, name: { in: formas } },
+        data: { name: nome },
+      });
+    }
+
+    const chat = await this.prisma.chat.findUnique({
+      where: { id: chatId },
+      select: { userName: true, contactPictureAt: true },
+    });
+    if (!chat) return;
+
+    const nomeVelho = !chat.userName || formas.includes(chat.userName);
+    const fotoVelha =
+      !chat.contactPictureAt ||
+      Date.now() - chat.contactPictureAt.getTime() > VALIDADE_DA_FOTO_MS;
+
+    if (!(nome && nomeVelho) && !fotoVelha) return;
+
+    const foto = fotoVelha
+      ? await this.waha
+          .obterFotoDoPerfil(sessao, remetente, {
+            apiUrl: conexao.apiUrl,
+            apiKey: conexao.apiKey,
+          })
+          .catch(() => undefined)
+      : undefined;
+
+    await this.prisma.chat.update({
+      where: { id: chatId },
+      data: {
+        ...(nome && nomeVelho && { userName: nome }),
+        // undefined = a busca falhou: tenta de novo na próxima mensagem
+        ...(foto !== undefined && {
+          contactPictureUrl: foto,
+          contactPictureAt: new Date(),
+        }),
+      },
     });
   }
 

@@ -1,23 +1,16 @@
 import { SWRConfig } from "swr"
 
 import { getConnection } from "@/http/connection/get-connection"
-import { getQrCode } from "@/http/connection/qr-code"
-import { isConnectionWorking } from "@/utils/connection-status"
 
 import { Detail } from "./detail"
 
+/**
+ * O QR Code não é buscado aqui: pedir o QR reinicia uma sessão parada, e isso
+ * não pode acontecer só porque alguém abriu a página. O painel de pareamento
+ * busca o QR quando o usuário pede.
+ */
 export default async function ProfessionalData() {
   const connection = await getConnection()
-
-  let qrCode = null
-
-  try {
-    if (connection && !isConnectionWorking(connection)) {
-      qrCode = await getQrCode({ connectionId: connection._id })
-    }
-  } catch {}
-
-  const connected = isConnectionWorking(connection)
 
   return (
     <SWRConfig
@@ -28,10 +21,9 @@ export default async function ProfessionalData() {
         revalidateOnFocus: true,
         revalidateIfStale: true,
         revalidateOnReconnect: true,
-        refreshInterval: !connected ? 1000 : 0,
       }}
     >
-      <Detail qrCode={qrCode} />
+      <Detail qrCode={null} />
     </SWRConfig>
   )
 }

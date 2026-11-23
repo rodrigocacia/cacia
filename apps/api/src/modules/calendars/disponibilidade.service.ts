@@ -223,10 +223,14 @@ export class DisponibilidadeService {
       select: { startTime: true, endTime: true },
     });
 
+    // Hoje à tarde, a manhã de hoje não é horário livre: é passado.
+    const agora = new Date();
+
     return {
       ...vazio,
       slots: candidatos.filter(
         (horario) =>
+          horario.inicio > agora &&
           !ocupados.some(
             (evento) =>
               evento.startTime < horario.fim && evento.endTime > horario.inicio,

@@ -42,6 +42,8 @@ export interface Conversa {
   type: "LEAD" | "CUSTOMER"
   status: StatusDaConversa
   userName: string | null
+  /** Foto de perfil do WhatsApp; o link expira em alguns dias */
+  contactPictureUrl: string | null
   audioReply: boolean | null
   leadId: string | null
   customerId: string | null

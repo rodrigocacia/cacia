@@ -1260,6 +1260,11 @@ model Chat {
   userName   String?    @map("user_name")
   audioReply Boolean?   @map("audio_reply")
 
+  /// Foto de perfil do WhatsApp do contato. O link do WhatsApp expira em
+  /// alguns dias; `contactPictureAt` diz quando foi buscado, para renovar.
+  contactPictureUrl String?   @map("contact_picture_url")
+  contactPictureAt  DateTime? @map("contact_picture_at")
+
   /// Camada morna da memória: resumo rolante da conversa.
   ///
   /// Substitui o histórico bruto no contexto do agente. A camada quente (Redis)
@@ -1739,6 +1744,9 @@ model Connection {
   type     ConnectionType   @default(WHATSAPP)
   provider WhatsappProvider
   status   ConnectionStatus @default(PENDING)
+
+  /// Nome dado pelo escritório, para reconhecer o número na tela
+  name String?
 
   /// Quando o provedor é WAHA e o envio falha, cai para a Evolution
   fallbackEnabled Boolean @default(true) @map("fallback_enabled")

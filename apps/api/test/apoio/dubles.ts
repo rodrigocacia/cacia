@@ -1,3 +1,4 @@
+import { HttpException } from '@nestjs/common';
 import { ProxyScope } from '@cacia/database';
 import type {
   FiltroBusca,
@@ -238,13 +239,25 @@ export class WahaFalso extends RegistroDeChamadas {
     return { apiUrl: 'http://waha.teste', apiKey: 'chave-de-teste' };
   }
 
+  /** Sessões criadas: consultar uma que não existe dá 404, como no real. */
+  private readonly sessoes = new Set<string>();
+
   criarSessao(...argumentos: unknown[]): Promise<unknown> {
     this.registrar('criarSessao', argumentos);
+    this.sessoes.add(argumentos[0] as string);
+    return Promise.resolve({ name: 'sessao', status: 'STARTING' });
+  }
+
+  atualizarSessao(...argumentos: unknown[]): Promise<unknown> {
+    this.registrar('atualizarSessao', argumentos);
     return Promise.resolve({ name: 'sessao', status: 'STARTING' });
   }
 
   obterSessao(...argumentos: unknown[]): Promise<unknown> {
     this.registrar('obterSessao', argumentos);
+    if (!this.sessoes.has(argumentos[0] as string)) {
+      return Promise.reject(new HttpException('Not Found', 404));
+    }
     return Promise.resolve({ name: 'sessao', status: 'WORKING' });
   }
 
@@ -265,17 +278,20 @@ export class WahaFalso extends RegistroDeChamadas {
 
   removerSessao(...argumentos: unknown[]): Promise<void> {
     this.registrar('removerSessao', argumentos);
+    this.sessoes.delete(argumentos[0] as string);
     return Promise.resolve();
   }
 
-  obterQrCode(...argumentos: unknown[]): Promise<{ value?: string }> {
+  obterQrCode(
+    ...argumentos: unknown[]
+  ): Promise<{ mimetype: string; data: string }> {
     this.registrar('obterQrCode', argumentos);
-    return Promise.resolve({ value: 'qr-falso' });
+    return Promise.resolve({ mimetype: 'image/png', data: 'qr-falso' });
   }
 
-  trocarProxy(...argumentos: unknown[]): Promise<void> {
-    this.registrar('trocarProxy', argumentos);
-    return Promise.resolve();
+  pedirCodigoDePareamento(...argumentos: unknown[]): Promise<{ code: string }> {
+    this.registrar('pedirCodigoDePareamento', argumentos);
+    return Promise.resolve({ code: 'ABCD-EFGH' });
   }
 
   resolverLid(...argumentos: unknown[]): Promise<string | null> {

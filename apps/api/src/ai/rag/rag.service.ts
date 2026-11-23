@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { QdrantService } from '@/integrations/qdrant/qdrant.service';
 import { PrismaService } from '@/infra/prisma/prisma.service';
@@ -11,6 +12,18 @@ export interface TrechoEncontrado {
 
 /** Abaixo disso o trecho é ruído: melhor não devolver nada. */
 const RELEVANCIA_MINIMA = 0.3;
+
+/**
+ * ID do ponto no Qdrant para o trecho `indice` do documento.
+ *
+ * O Qdrant só aceita inteiro ou UUID — "<documentId>-<n>" era recusado com
+ * Bad Request e nenhum documento chegava a ser indexado. O hash mantém o ID
+ * determinístico (reindexar substitui) no formato que ele aceita.
+ */
+export function idDoTrecho(documentId: string, indice: number): string {
+  const h = createHash('sha1').update(`${documentId}:${indice}`).digest('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${((parseInt(h[16]!, 16) & 0x3) | 0x8).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
 
 @Injectable()
 export class RagService {
@@ -90,7 +103,7 @@ export class RagService {
       params.trechos.map((trecho, i) => ({
         // Determinístico: reindexar o mesmo documento substitui os pontos em
         // vez de duplicá-los.
-        id: `${params.documentId}-${i}`,
+        id: idDoTrecho(params.documentId, i),
         vetor: vetores[i] ?? [],
         payload: {
           officeId: params.officeId,

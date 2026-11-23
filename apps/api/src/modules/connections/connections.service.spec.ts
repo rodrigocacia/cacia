@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { HttpException } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { ProxyScope } from '@cacia/database';
 import { ConnectionsService } from './connections.service';
@@ -26,18 +27,50 @@ const PROXY_RESOLVIDO = {
   city: undefined,
 };
 
+const CONEXAO = {
+  id: 'conexao-1',
+  wahaSession: 'sessao-1',
+  wahaApiHost: 'https://waha.local',
+  wahaApiKey: 'chave',
+  proxyState: null,
+  proxyCity: null,
+};
+
+const naoEncontrada = () => new HttpException('Not Found', 404);
+
 function montar(opcoes: {
   evomiConfigurado?: boolean;
   evomiFalha?: boolean;
   enderecoEscritorio?: { state: string; city: string } | null;
+  /** Conexão já cadastrada no escritório; ausente = escritório sem conexão */
+  conexao?: typeof CONEXAO | null;
+  /** Status da sessão no provedor; ausente = sessão não existe (404) */
+  estadoSessao?: string | null;
 }) {
   const criarSessao = vi
     .fn()
     .mockResolvedValue({ name: 's', status: 'STARTING' });
+  const estado = opcoes.estadoSessao ?? null;
+  const obterSessao =
+    estado === null
+      ? vi.fn().mockRejectedValue(naoEncontrada())
+      : vi.fn().mockResolvedValue({ name: 'sessao-1', status: estado });
+  const pararSessao = vi.fn().mockResolvedValue({});
+  const iniciarSessao = vi.fn().mockResolvedValue({});
+  const atualizarSessao = vi.fn().mockResolvedValue({});
+  const obterQrCode = vi
+    .fn()
+    .mockResolvedValue({ mimetype: 'image/png', data: 'iVBORw0KGgo=' });
+  const removerSessao = vi.fn().mockResolvedValue(undefined);
   const waha = {
     criarSessao,
+    obterSessao,
+    pararSessao,
+    iniciarSessao,
+    atualizarSessao,
+    obterQrCode,
+    removerSessao,
     configPadrao: () => ({ apiUrl: 'https://waha.local', apiKey: 'chave' }),
-    trocarProxy: vi.fn(),
   } as unknown as WahaService;
 
   const resolverParaLocalizacao = opcoes.evomiFalha
@@ -50,18 +83,24 @@ function montar(opcoes: {
   } as unknown as EvomiService;
 
   const create = vi.fn().mockResolvedValue({ id: 'conexao-1' });
+  const findFirst = vi.fn().mockResolvedValue(opcoes.conexao ?? null);
+  const deleteConexao = vi.fn();
   const prisma = {
     office: {
       findUniqueOrThrow: vi.fn().mockResolvedValue({
         name: 'Escritório',
         addresses: opcoes.enderecoEscritorio ? [opcoes.enderecoEscritorio] : [],
       }),
+      findUnique: vi.fn().mockResolvedValue({
+        addresses: opcoes.enderecoEscritorio ? [opcoes.enderecoEscritorio] : [],
+      }),
     },
     connection: {
       create,
       findMany: vi.fn(),
-      findFirst: vi.fn(),
+      findFirst,
       update: vi.fn(),
+      delete: deleteConexao,
     },
   } as unknown as PrismaService;
 
@@ -74,6 +113,13 @@ function montar(opcoes: {
     criarSessao,
     resolverParaLocalizacao,
     create,
+    obterSessao,
+    pararSessao,
+    iniciarSessao,
+    atualizarSessao,
+    obterQrCode,
+    removerSessao,
+    deleteConexao,
   };
 }
 
@@ -190,6 +236,181 @@ describe('ConnectionsService — proxy na criação da sessão', () => {
       ).where;
       expect(where.officeId).toBe(ESCRITORIO);
       expect(where.proxyAppliedAt).toBeNull();
+    });
+  });
+});
+
+describe('ConnectionsService — ciclo de vida da conexão', () => {
+  it('cria a sessão parada: só inicia quando o usuário pede o QR', async () => {
+    const { servico, criarSessao } = montar({});
+
+    await servico.criar(ESCRITORIO, {});
+
+    const [, opcoes] = criarSessao.mock.calls[0] as [
+      string,
+      { iniciar: boolean },
+    ];
+    expect(opcoes.iniciar).toBe(false);
+  });
+
+  it('dá à conexão o nome do escritório quando nenhum é informado', async () => {
+    const { servico, create } = montar({});
+
+    await servico.criar(ESCRITORIO, {});
+
+    expect(dadosGravados(create).name).toBe('Escritório');
+  });
+
+  it('recusa criar uma segunda conexão no mesmo escritório', async () => {
+    const { servico, criarSessao } = montar({ conexao: CONEXAO });
+
+    await expect(servico.criar(ESCRITORIO, {})).rejects.toThrow(
+      'já tem uma conexão',
+    );
+    expect(criarSessao).not.toHaveBeenCalled();
+  });
+
+  it('reaproveita a sessão que sobrou no provedor em vez de falhar', async () => {
+    const { servico, criarSessao, atualizarSessao } = montar({
+      estadoSessao: 'STOPPED',
+    });
+
+    await servico.criar(ESCRITORIO, {});
+
+    expect(criarSessao).not.toHaveBeenCalled();
+    expect(atualizarSessao).toHaveBeenCalledOnce();
+  });
+
+  describe('obterQrCode', () => {
+    it('devolve o QR como data URL, no formato que a tela usa', async () => {
+      const { servico } = montar({
+        conexao: CONEXAO,
+        estadoSessao: 'SCAN_QR_CODE',
+      });
+
+      const r = await servico.obterQrCode(ESCRITORIO, 'conexao-1');
+
+      expect(r.data?.base64).toBe('data:image/png;base64,iVBORw0KGgo=');
+    });
+
+    it('reinicia a sessão que falhou antes de buscar o QR', async () => {
+      const { servico, pararSessao, iniciarSessao } = montar({
+        conexao: CONEXAO,
+        estadoSessao: 'FAILED',
+      });
+
+      await servico.obterQrCode(ESCRITORIO, 'conexao-1');
+
+      expect(pararSessao).toHaveBeenCalledOnce();
+      expect(iniciarSessao).toHaveBeenCalledOnce();
+    });
+
+    it('não reinicia a sessão que já mostra um QR', async () => {
+      const { servico, iniciarSessao } = montar({
+        conexao: CONEXAO,
+        estadoSessao: 'SCAN_QR_CODE',
+      });
+
+      await servico.obterQrCode(ESCRITORIO, 'conexao-1');
+
+      expect(iniciarSessao).not.toHaveBeenCalled();
+    });
+
+    it('recria a sessão que sumiu do provedor', async () => {
+      const { servico, criarSessao } = montar({ conexao: CONEXAO });
+
+      await servico.obterQrCode(ESCRITORIO, 'conexao-1');
+
+      const [nome, opcoes] = criarSessao.mock.calls[0] as [
+        string,
+        { iniciar: boolean },
+      ];
+      expect(nome).toBe('sessao-1');
+      expect(opcoes.iniciar).toBe(true);
+    });
+
+    it('não pede QR quando o número já está conectado', async () => {
+      const { servico, obterQrCode } = montar({
+        conexao: CONEXAO,
+        estadoSessao: 'WORKING',
+      });
+
+      const r = await servico.obterQrCode(ESCRITORIO, 'conexao-1');
+
+      expect(r.status).toBe('WORKING');
+      expect(obterQrCode).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('reconstruir', () => {
+    it('regrava a configuração com o proxy novo e reinicia a sessão', async () => {
+      const { servico, atualizarSessao, pararSessao, iniciarSessao } = montar({
+        conexao: CONEXAO,
+        estadoSessao: 'WORKING',
+      });
+
+      const r = await servico.reconstruir(ESCRITORIO, 'conexao-1', {
+        state: 'SP',
+        city: 'Caraguatatuba',
+      });
+
+      const [, opcoes] = atualizarSessao.mock.calls[0] as [
+        string,
+        { proxy?: { server: string }; webhook: { url: string } },
+      ];
+      expect(opcoes.proxy?.server).toBe(PROXY_RESOLVIDO.server);
+      expect(opcoes.webhook.url).toContain(`office_id=${ESCRITORIO}`);
+      expect(pararSessao).toHaveBeenCalledOnce();
+      expect(iniciarSessao).toHaveBeenCalledOnce();
+      expect(r.proxyApplied).toBe(true);
+    });
+
+    it('sem proxy novo, mantém o que a sessão já tinha', async () => {
+      const { servico, obterSessao, atualizarSessao } = montar({
+        conexao: CONEXAO,
+        evomiFalha: true,
+      });
+      const antigo = { server: 'antigo:1', username: 'u', password: 'p' };
+      obterSessao.mockResolvedValue({
+        name: 'sessao-1',
+        status: 'WORKING',
+        config: { proxy: antigo },
+      });
+
+      const r = await servico.reconstruir(ESCRITORIO, 'conexao-1', {});
+
+      const [, opcoes] = atualizarSessao.mock.calls[0] as [
+        string,
+        { proxy?: unknown },
+      ];
+      expect(opcoes.proxy).toEqual(antigo);
+      expect(r.proxyKept).toBe(true);
+    });
+  });
+
+  describe('excluir', () => {
+    it('mantém a conexão quando o provedor não confirma a remoção', async () => {
+      const { servico, removerSessao, deleteConexao } = montar({
+        conexao: CONEXAO,
+        estadoSessao: 'WORKING',
+      });
+      removerSessao.mockRejectedValue(new HttpException('erro', 500));
+
+      await expect(servico.excluir(ESCRITORIO, 'conexao-1')).rejects.toThrow(
+        'continua aqui',
+      );
+      expect(deleteConexao).not.toHaveBeenCalled();
+    });
+
+    it('apaga do banco quando a sessão já não existe no provedor', async () => {
+      const { servico, removerSessao, deleteConexao } = montar({
+        conexao: CONEXAO,
+      });
+      removerSessao.mockRejectedValue(naoEncontrada());
+
+      await servico.excluir(ESCRITORIO, 'conexao-1');
+
+      expect(deleteConexao).toHaveBeenCalledOnce();
     });
   });
 });

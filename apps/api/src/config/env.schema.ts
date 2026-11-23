@@ -90,6 +90,12 @@ export const envSchema = z.object({
   JUDIT_API_URL: z.string().url().default('https://requests.prod.judit.io'),
   JUDIT_API_KEY: z.string().optional(),
 
+  // E-mail transacional (Brevo). Sem a chave, a API sobe, mas a recuperação de
+  // senha não entrega o código. O remetente precisa estar validado na Brevo.
+  BREVO_API_KEY: z.string().optional(),
+  EMAIL_FROM_ADDRESS: z.string().email().optional(),
+  EMAIL_FROM_NAME: z.string().default('CacIA'),
+
   // Armazenamento de arquivos, compatível com S3 — Cloudflare R2 em
   // produção, S3 local no docker compose. Substitui a prática anterior de guardar base64 na
   // linha da tabela.
