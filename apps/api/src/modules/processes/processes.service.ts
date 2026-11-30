@@ -204,7 +204,10 @@ export class ProcessesService {
       return;
     }
 
-    const callback = `${this.config.getOrThrow<string>('APP_WEBHOOK_URL')}/webhooks/judit`;
+    // A Judit não envia cabeçalhos próprios: o token do webhook vai na URL.
+    const callback = `${this.config.getOrThrow<string>('APP_WEBHOOK_URL')}/webhooks/judit?token=${encodeURIComponent(
+      this.config.getOrThrow<string>('CACIA_TOOL_API_KEY'),
+    )}`;
 
     try {
       const [consulta, monitoramento] = await Promise.all([

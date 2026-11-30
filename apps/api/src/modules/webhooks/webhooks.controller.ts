@@ -59,10 +59,13 @@ export class WebhooksController {
   @Post('judit')
   @HttpCode(HttpStatus.OK)
   async judit(
-    @Headers('x-webhook-token') token: string | undefined,
+    @Headers('x-webhook-token') tokenCabecalho: string | undefined,
+    @Query('token') tokenQuery: string | undefined,
     @Body() evento: EventoJudit,
   ): Promise<{ received: true }> {
-    this.conferirToken(token);
+    // A Judit só chama a URL de callback, sem cabeçalhos próprios: o token
+    // precisa ir na query da URL registrada.
+    this.conferirToken(tokenCabecalho ?? tokenQuery);
 
     await this.juditWebhook.processar(evento);
 

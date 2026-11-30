@@ -343,3 +343,38 @@ describe('JuditWebhookService', () => {
     });
   });
 });
+
+describe('JuditWebhookService — envelope real da Judit', () => {
+  it('lê o monitoramento pelo reference_id e grava os andamentos', async () => {
+    const { servico, findFirst, createMany } = montar({ criados: 1 });
+
+    await servico.processar({
+      event_type: 'response_created',
+      reference_type: 'tracking',
+      reference_id: 'trk-9',
+      payload: {
+        request_id: 'req-diario',
+        origin: 'tracking',
+        origin_id: 'trk-9',
+        response_data: {
+          steps: [{ step_id: 'x1', content: 'Sentença publicada' }],
+        },
+      },
+    });
+
+    expect(findFirst.mock.calls[0][0].where).toMatchObject({
+      juditTrackingId: 'trk-9',
+    });
+    expect(createMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('não consulta o banco quando o evento não traz identificador', async () => {
+    const { servico, findFirst } = montar();
+
+    await servico.processar({
+      payload: { response_data: { steps: [] } },
+    });
+
+    expect(findFirst).not.toHaveBeenCalled();
+  });
+});
