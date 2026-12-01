@@ -48,14 +48,20 @@ async function judit(metodo, caminho, corpo) {
 
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Inclui os processos que nunca tiveram monitoramento: com a JUDIT_API_KEY
+// ausente, o cadastro saía sem acompanhamento e sem marcar ERROR, então a
+// varredura de hora em hora não os encontra.
 const processos = await prisma.process.findMany({
-  where: { deletedAt: null, juditTrackingId: { not: null } },
+  where: { deletedAt: null },
   select: { id: true, number: true, juditTrackingId: true },
   orderBy: { createdAt: 'asc' },
 });
 
+const semMonitoramento = processos.filter((p) => !p.juditTrackingId).length;
 console.log(
-  `${processos.length} monitoramento(s) a recriar${executar ? '' : ' (simulação — use --executar)'}`,
+  `${processos.length} processo(s): ${processos.length - semMonitoramento} a recriar, ${semMonitoramento} a ativar${
+    executar ? '' : ' (simulação — use --executar)'
+  }`,
 );
 
 let ok = 0;
@@ -63,31 +69,47 @@ const falhas = [];
 
 for (const p of processos) {
   if (!executar) {
-    console.log(`  ${p.number}  tracking ${p.juditTrackingId}`);
+    console.log(`  ${p.number}  ${p.juditTrackingId ? `tracking ${p.juditTrackingId}` : 'sem monitoramento'}`);
     continue;
   }
 
   try {
+    const busca = { search_type: 'lawsuit_cnj', search_key: p.number };
+
     const novo = await judit('POST', '/tracking', {
       recurrence: 1,
-      search: { search_type: 'lawsuit_cnj', search_key: p.number },
+      search: busca,
       callback_url: callback,
     });
 
+    // Quem nunca foi monitorado também não tem o estado atual: consulta já.
+    const consulta = p.juditTrackingId
+      ? undefined
+      : await judit('POST', '/requests', {
+          search: busca,
+          callback_url: callback,
+          with_attachments: true,
+        });
+
     await prisma.process.update({
       where: { id: p.id },
-      data: { juditTrackingId: novo.tracking_id },
+      data: {
+        juditTrackingId: novo.tracking_id,
+        ...(consulta && { requestId: consulta.request_id, updateStatus: 'PROCESSING' }),
+      },
     });
 
-    try {
-      await judit('DELETE', `/tracking/${p.juditTrackingId}`);
-    } catch (erro) {
-      // O novo já está valendo; o antigo só segue recusado com 403.
-      console.warn(`  ${p.number}: novo ativo, mas o antigo não foi cancelado: ${erro.message}`);
+    if (p.juditTrackingId) {
+      try {
+        await judit('DELETE', `/tracking/${p.juditTrackingId}`);
+      } catch (erro) {
+        // O novo já está valendo; o antigo só segue recusado com 403.
+        console.warn(`  ${p.number}: novo ativo, mas o antigo não foi cancelado: ${erro.message}`);
+      }
     }
 
     ok += 1;
-    console.log(`  ${p.number}: ${p.juditTrackingId} -> ${novo.tracking_id}`);
+    console.log(`  ${p.number}: ${p.juditTrackingId ?? 'novo'} -> ${novo.tracking_id}`);
   } catch (erro) {
     falhas.push(p.number);
     console.error(`  ${p.number}: FALHOU — ${erro.message}`);
