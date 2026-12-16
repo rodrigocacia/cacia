@@ -362,7 +362,7 @@ describe('JuditWebhookService — envelope real da Judit', () => {
       },
     });
 
-    expect(findFirst.mock.calls[0][0].where).toMatchObject({
+    expect(findFirst.mock.calls[0]?.[0].where).toMatchObject({
       juditTrackingId: 'trk-9',
     });
     expect(createMany).toHaveBeenCalledTimes(1);

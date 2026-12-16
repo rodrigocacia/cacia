@@ -31,12 +31,18 @@ export interface RespostaMonitoramento {
 export class JuditService {
   private readonly logger = new Logger(JuditService.name);
   private readonly apiUrl: string;
+  private readonly trackingUrl: string;
   private readonly apiKey: string;
 
   constructor(private readonly config: ConfigService) {
     this.apiUrl =
       this.config.get<string>('JUDIT_API_URL') ??
       'https://requests.prod.judit.io';
+    // /tracking vive em host próprio. Mandá-lo para o host de /requests
+    // devolvia 404 e nenhum processo ficava monitorado.
+    this.trackingUrl =
+      this.config.get<string>('JUDIT_TRACKING_URL') ??
+      'https://tracking.production.judit.io';
     this.apiKey = this.config.get<string>('JUDIT_API_KEY') ?? '';
 
     if (!this.apiKey) {
@@ -70,16 +76,26 @@ export class JuditService {
     numeroProcesso: string,
     urlCallback: string,
   ): Promise<RespostaMonitoramento> {
-    return this.chamar<RespostaMonitoramento>('POST', '/tracking', {
-      recurrence: 1, // verificação diária
-      search: { search_type: 'lawsuit_cnj', search_key: numeroProcesso },
-      callback_url: urlCallback,
-    });
+    return this.chamar<RespostaMonitoramento>(
+      'POST',
+      '/tracking',
+      {
+        recurrence: 1, // verificação diária
+        search: { search_type: 'lawsuit_cnj', search_key: numeroProcesso },
+        callback_url: urlCallback,
+      },
+      this.trackingUrl,
+    );
   }
 
   /** Encerra o monitoramento — usado quando o processo é excluído. */
   async pararMonitoramento(trackingId: string): Promise<void> {
-    await this.chamar('DELETE', `/tracking/${trackingId}`);
+    await this.chamar(
+      'DELETE',
+      `/tracking/${trackingId}`,
+      undefined,
+      this.trackingUrl,
+    );
   }
 
   /** Busca todos os processos de um advogado pelo número da OAB. */
@@ -101,12 +117,13 @@ export class JuditService {
     metodo: string,
     caminho: string,
     corpo?: unknown,
+    baseUrl: string = this.apiUrl,
   ): Promise<T> {
     if (!this.apiKey) {
       throw new HttpException('Judit não está configurada', 503);
     }
 
-    const resposta = await fetch(`${this.apiUrl}${caminho}`, {
+    const resposta = await fetch(`${baseUrl}${caminho}`, {
       method: metodo,
       headers: { 'Content-Type': 'application/json', 'api-key': this.apiKey },
       ...(corpo !== undefined && { body: JSON.stringify(corpo) }),

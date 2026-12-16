@@ -88,6 +88,11 @@ export const envSchema = z.object({
   // Dados processuais. Sem a chave, o acompanhamento fica inativo e os
   // processos são cadastrados sem monitoramento.
   JUDIT_API_URL: z.string().url().default('https://requests.prod.judit.io'),
+  // O monitoramento fica em outro host: /tracking em requests.* devolve 404.
+  JUDIT_TRACKING_URL: z
+    .string()
+    .url()
+    .default('https://tracking.production.judit.io'),
   JUDIT_API_KEY: z.string().optional(),
 
   // E-mail transacional (Brevo). Sem a chave, a API sobe, mas a recuperação de

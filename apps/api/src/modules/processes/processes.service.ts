@@ -204,37 +204,54 @@ export class ProcessesService {
       return;
     }
 
-    // A Judit não envia cabeçalhos próprios: o token do webhook vai na URL.
-    const callback = `${this.config.getOrThrow<string>('APP_WEBHOOK_URL')}/webhooks/judit?token=${encodeURIComponent(
+    const callback = this.urlDoCallbackJudit();
+
+    // Consulta e monitoramento são independentes: a falha de um não pode
+    // descartar o outro. Antes, com Promise.all, o 404 do monitoramento
+    // jogava fora o request_id da consulta, e a resposta dela chegava ao
+    // webhook "sem processo correspondente".
+    const [consulta, monitoramento] = await Promise.allSettled([
+      this.judit.consultar(numero, callback),
+      this.judit.monitorar(numero, callback),
+    ]);
+
+    for (const [nome, r] of [
+      ['consulta', consulta],
+      ['monitoramento', monitoramento],
+    ] as const) {
+      if (r.status === 'rejected') {
+        this.logger.error(
+          `Falha na ${nome} da Judit para o processo ${numero}: ${
+            r.reason instanceof Error ? r.reason.message : 'erro'
+          }`,
+        );
+      }
+    }
+
+    const algumOk =
+      consulta.status === 'fulfilled' || monitoramento.status === 'fulfilled';
+
+    await this.prisma.process.update({
+      where: { id: processId },
+      data: {
+        ...(consulta.status === 'fulfilled' && {
+          requestId: consulta.value.request_id,
+        }),
+        ...(monitoramento.status === 'fulfilled' && {
+          juditTrackingId: monitoramento.value.tracking_id,
+        }),
+        updateStatus: algumOk
+          ? ProcessUpdateStatus.PROCESSING
+          : ProcessUpdateStatus.ERROR,
+      },
+    });
+  }
+
+  /** A Judit não envia cabeçalhos próprios: o token do webhook vai na URL. */
+  private urlDoCallbackJudit(): string {
+    return `${this.config.getOrThrow<string>('APP_WEBHOOK_URL')}/webhooks/judit?token=${encodeURIComponent(
       this.config.getOrThrow<string>('CACIA_TOOL_API_KEY'),
     )}`;
-
-    try {
-      const [consulta, monitoramento] = await Promise.all([
-        this.judit.consultar(numero, callback),
-        this.judit.monitorar(numero, callback),
-      ]);
-
-      await this.prisma.process.update({
-        where: { id: processId },
-        data: {
-          requestId: consulta.request_id,
-          juditTrackingId: monitoramento.tracking_id,
-          updateStatus: ProcessUpdateStatus.PROCESSING,
-        },
-      });
-    } catch (erro) {
-      this.logger.error(
-        `Falha ao ativar acompanhamento do processo ${numero}: ${
-          erro instanceof Error ? erro.message : 'erro'
-        }`,
-      );
-
-      await this.prisma.process.update({
-        where: { id: processId },
-        data: { updateStatus: ProcessUpdateStatus.ERROR },
-      });
-    }
   }
 
   /**
@@ -258,7 +275,8 @@ export class ProcessesService {
       return { updateStatus: await this.statusDeAtualizacao(processo.id) };
     }
 
-    const callback = `${this.config.getOrThrow<string>('APP_WEBHOOK_URL')}/webhooks/judit`;
+    // Sem o token a Judit recebia 403 e a resposta da reconsulta se perdia.
+    const callback = this.urlDoCallbackJudit();
     const consulta = await this.judit.consultar(processo.number, callback);
 
     await this.prisma.process.update({

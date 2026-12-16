@@ -26,13 +26,16 @@ function exigir(nome) {
 }
 
 const apiUrl = process.env.JUDIT_API_URL ?? 'https://requests.prod.judit.io';
+const trackingUrl =
+  process.env.JUDIT_TRACKING_URL ?? 'https://tracking.production.judit.io';
 const apiKey = exigir('JUDIT_API_KEY');
 const callback = `${exigir('APP_WEBHOOK_URL')}/webhooks/judit?token=${encodeURIComponent(
   exigir('CACIA_TOOL_API_KEY'),
 )}`;
 
 async function judit(metodo, caminho, corpo) {
-  const resposta = await fetch(`${apiUrl}${caminho}`, {
+  const base = caminho.startsWith('/tracking') ? trackingUrl : apiUrl;
+  const resposta = await fetch(`${base}${caminho}`, {
     method: metodo,
     headers: { 'Content-Type': 'application/json', 'api-key': apiKey },
     ...(corpo !== undefined && { body: JSON.stringify(corpo) }),
