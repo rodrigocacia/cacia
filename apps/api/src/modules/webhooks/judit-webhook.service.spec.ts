@@ -316,6 +316,28 @@ describe('JuditWebhookService', () => {
       expect(avisarEquipe).not.toHaveBeenCalled();
       expect(avisarContato).not.toHaveBeenCalled();
     });
+
+    it('só conta andamentos da Judit gravados antes da última hora', async () => {
+      // A carga inicial chega em partes (uma por instância). A segunda parte
+      // encontra os andamentos da primeira, gravados segundos antes, e não
+      // pode tratá-los como histórico já conhecido. Em 16/12/2026 isso
+      // mandou "119 novos andamentos" ao cliente na carga inicial.
+      const { servico, prisma } = montar({ criados: 119 });
+      const antes = Date.now();
+
+      await servico.processar(evento());
+
+      const where = (prisma.progress.count as ReturnType<typeof vi.fn>).mock
+        .calls[0]?.[0].where as {
+        createdAt: { lt: Date };
+        NOT: { stepId: { startsWith: string } };
+      };
+      const limite = where.createdAt.lt.getTime();
+      expect(antes - limite).toBeGreaterThanOrEqual(60 * 60 * 1000);
+      expect(antes - limite).toBeLessThan(60 * 60 * 1000 + 5_000);
+      // Lançamento manual não torna o histórico da Judit "novidade"
+      expect(where.NOT).toEqual({ stepId: { startsWith: 'manual:' } });
+    });
   });
 
   describe('status vindo da Judit', () => {

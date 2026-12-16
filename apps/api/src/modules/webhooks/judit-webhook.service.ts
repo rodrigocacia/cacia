@@ -83,6 +83,13 @@ export interface EventoJudit {
   response_data?: DadosProcessoJudit;
 }
 
+/**
+ * Quanto tempo depois do primeiro andamento as partes da carga inicial ainda
+ * podem chegar. O custo: andamento realmente novo nessa primeira hora vai só
+ * para o sino, sem WhatsApp.
+ */
+const JANELA_DA_CARGA_INICIAL_MS = 60 * 60 * 1000;
+
 interface EventoNormalizado {
   trackingId?: string;
   requestId?: string;
@@ -287,12 +294,24 @@ export class JuditWebhookService {
 
     if (validos.length === 0) return;
 
-    // Processo sem andamento nenhum ainda: é a carga inicial do histórico,
-    // não novidade. Avisar o cliente de "nova movimentação" por andamentos de
-    // anos atrás seria alarme falso.
+    // Carga inicial do histórico não é novidade: avisar o cliente de "nova
+    // movimentação" por andamentos de anos atrás seria alarme falso.
+    //
+    // A Judit entrega essa carga em várias partes (uma por instância), quase
+    // ao mesmo tempo. "Nenhum andamento gravado" só valia para a primeira; a
+    // segunda já via os da primeira e disparava WhatsApp para equipe e
+    // cliente. Por isso conta apenas o que veio da Judit ANTES da janela:
+    // se tudo o que existe chegou na última hora, ainda é a mesma carga.
+    // Lançamentos manuais (`manual:`) também não contam.
     const cargaInicial =
-      (await this.prisma.progress.count({ where: { processId, officeId } })) ===
-      0;
+      (await this.prisma.progress.count({
+        where: {
+          processId,
+          officeId,
+          NOT: { stepId: { startsWith: 'manual:' } },
+          createdAt: { lt: new Date(Date.now() - JANELA_DA_CARGA_INICIAL_MS) },
+        },
+      })) === 0;
 
     const { count } = await this.prisma.progress.createMany({
       data: validos.map((a) => ({
