@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ProcessUpdateStatus } from '@cacia/database';
+import { ProcessStatus, ProcessUpdateStatus } from '@cacia/database';
 import { PrismaService } from '@/infra/prisma/prisma.service';
 import { JuditService } from '@/integrations/judit/judit.service';
 import { janela, montarPaginacao } from '@/common/dto/paginacao.dto';
@@ -236,6 +236,7 @@ export class ProcessesService {
       data: {
         ...(consulta.status === 'fulfilled' && {
           requestId: consulta.value.request_id,
+          juditQueriedAt: new Date(),
         }),
         ...(monitoramento.status === 'fulfilled' && {
           juditTrackingId: monitoramento.value.tracking_id,
@@ -283,11 +284,97 @@ export class ProcessesService {
       where: { id: processo.id },
       data: {
         requestId: consulta.request_id,
+        juditQueriedAt: new Date(),
         updateStatus: ProcessUpdateStatus.PROCESSING,
       },
     });
 
     return { updateStatus: ProcessUpdateStatus.PROCESSING };
+  }
+
+  /**
+   * Consulta avulsa agendada pela varredura periódica.
+   *
+   * Diferente do botão: não mexe em `updateStatus`. A ficha não deve mostrar
+   * "Consultando tribunal…" a cada poucas horas, e uma resposta sem processo
+   * (`application_info`) deixaria o status preso em PROCESSING.
+   */
+  async consultarAgendado(officeId: string, processId: string) {
+    const processo = await this.prisma.process.findFirst({
+      where: { id: processId, officeId, deletedAt: null },
+      select: { id: true, number: true },
+    });
+
+    if (!processo) return;
+
+    const consulta = await this.judit.consultar(
+      processo.number,
+      this.urlDoCallbackJudit(),
+    );
+
+    await this.prisma.process.update({
+      where: { id: processo.id },
+      data: { requestId: consulta.request_id, juditQueriedAt: new Date() },
+    });
+  }
+
+  /**
+   * Processos cuja consulta periódica venceu, de todos os escritórios.
+   *
+   * O intervalo é do escritório (`settings.process_refresh_hours`; sem linha
+   * de configuração vale o padrão de 6 h). Só processos ativos e já
+   * monitorados: os sem monitoramento são da varredura de retomada.
+   *
+   * A folga de 15 min evita que um intervalo de 6 h vire 6 h 30 só porque a
+   * varredura roda de meia em meia hora.
+   */
+  async listarParaConsultaPeriodica(agora = new Date(), limite = 500) {
+    const FOLGA_MS = 15 * 60 * 1000;
+    const PADRAO = 6;
+
+    const configuracoes = await this.prisma.setting.findMany({
+      where: { processRefreshHours: { gt: 0 } },
+      select: { processRefreshHours: true },
+      distinct: ['processRefreshHours'],
+    });
+    const intervalos = new Set(configuracoes.map((c) => c.processRefreshHours));
+    intervalos.add(PADRAO);
+
+    const vencidos: { id: string; officeId: string; number: string }[] = [];
+
+    for (const horas of intervalos) {
+      const limiteData = new Date(
+        agora.getTime() - horas * 60 * 60 * 1000 + FOLGA_MS,
+      );
+
+      const doEscritorio =
+        horas === PADRAO
+          ? {
+              OR: [
+                { setting: { is: { processRefreshHours: horas } } },
+                { setting: { is: null } },
+              ],
+            }
+          : { setting: { is: { processRefreshHours: horas } } };
+
+      const lote = await this.prisma.process.findMany({
+        where: {
+          deletedAt: null,
+          status: ProcessStatus.ACTIVE,
+          juditTrackingId: { not: null },
+          OR: [{ juditQueriedAt: null }, { juditQueriedAt: { lt: limiteData } }],
+          office: { deletedAt: null, ...doEscritorio },
+        },
+        select: { id: true, officeId: true, number: true },
+        orderBy: { juditQueriedAt: { sort: 'asc', nulls: 'first' } },
+        take: limite - vencidos.length,
+      });
+
+      vencidos.push(...lote);
+      if (vencidos.length >= limite) break;
+    }
+
+    return vencidos;
   }
 
   private async statusDeAtualizacao(id: string) {

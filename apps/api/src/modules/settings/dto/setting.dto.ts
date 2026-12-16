@@ -1,4 +1,12 @@
-import { IsBoolean, IsOptional } from 'class-validator';
+import { IsBoolean, IsIn, IsOptional } from 'class-validator';
+
+/**
+ * Intervalos aceitos para a consulta periódica à Judit, em horas. 0 desliga
+ * (fica só o monitoramento diário). Lista fechada de propósito: cada consulta
+ * é cobrada, e um intervalo livre de 1 h em todos os processos multiplicaria
+ * o custo sem aviso.
+ */
+export const INTERVALOS_DE_CONSULTA_EM_HORAS = [0, 2, 4, 6, 12] as const;
 
 /**
  * Preferências de notificação do escritório.
@@ -31,4 +39,8 @@ export class AtualizarConfiguracaoDto {
    */
   @IsOptional() @IsBoolean() aiCanMoveLeadStage?: boolean;
   @IsOptional() @IsBoolean() aiCanTagLead?: boolean;
+
+  @IsOptional()
+  @IsIn(INTERVALOS_DE_CONSULTA_EM_HORAS)
+  processRefreshHours?: (typeof INTERVALOS_DE_CONSULTA_EM_HORAS)[number];
 }

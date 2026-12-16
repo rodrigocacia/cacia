@@ -4,6 +4,7 @@ import type { DocumentsService } from '@/modules/documents/documents.service';
 import type { ProcessesService } from '@/modules/processes/processes.service';
 import { IndexacaoTarefa } from './indexacao.tarefa';
 import { AcompanhamentoTarefa } from './acompanhamento.tarefa';
+import { ConsultaPeriodicaTarefa } from './consulta-periodica.tarefa';
 import type {
   JobAcompanhamentoProcesso,
   JobIndexacaoDocumento,
@@ -158,6 +159,57 @@ describe('AcompanhamentoTarefa', () => {
 
   it('falha na consulta não derruba o worker', async () => {
     const { tarefa, listar } = montarAcompanhamento([]);
+    listar.mockRejectedValueOnce(new Error('banco fora do ar'));
+
+    await expect(tarefa.varrer()).resolves.toBeUndefined();
+  });
+});
+
+describe('ConsultaPeriodicaTarefa', () => {
+  function montar(vencidos: { id: string; officeId: string; number: string }[]) {
+    const addBulk = vi.fn().mockResolvedValue([]);
+    const listar = vi.fn().mockResolvedValue(vencidos);
+    return {
+      tarefa: new ConsultaPeriodicaTarefa(
+        { listarParaConsultaPeriodica: listar } as unknown as ProcessesService,
+        { addBulk } as unknown as Queue<JobAcompanhamentoProcesso>,
+      ),
+      addBulk,
+      listar,
+    };
+  }
+
+  it('enfileira uma consulta por processo vencido, espaçadas', async () => {
+    const { tarefa, addBulk } = montar([
+      { id: 'proc-1', officeId: 'escritorio-1', number: '1' },
+      { id: 'proc-2', officeId: 'escritorio-1', number: '2' },
+    ]);
+
+    await tarefa.varrer();
+
+    const jobs = addBulk.mock.calls[0]?.[0] as {
+      name: string;
+      opts: { jobId: string; delay: number };
+    }[];
+    expect(jobs.map((j) => j.name)).toEqual(['consultar', 'consultar']);
+    // Um jobId por processo: a próxima varredura não duplica o que está na fila
+    expect(jobs.map((j) => j.opts.jobId)).toEqual([
+      'consulta-proc-1',
+      'consulta-proc-2',
+    ]);
+    expect(jobs[1]!.opts.delay).toBeGreaterThan(jobs[0]!.opts.delay);
+  });
+
+  it('não enfileira nada quando nenhum venceu', async () => {
+    const { tarefa, addBulk } = montar([]);
+
+    await tarefa.varrer();
+
+    expect(addBulk).not.toHaveBeenCalled();
+  });
+
+  it('falha na consulta não derruba o worker', async () => {
+    const { tarefa, listar } = montar([]);
     listar.mockRejectedValueOnce(new Error('banco fora do ar'));
 
     await expect(tarefa.varrer()).resolves.toBeUndefined();

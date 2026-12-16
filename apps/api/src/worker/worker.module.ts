@@ -16,6 +16,7 @@ import { ImportacaoLeadsProcessor } from './processadores/importacao-leads.proce
 import { IndexacaoDocumentoProcessor } from './processadores/indexacao-documento.processor';
 import { LembretesProcessor } from './processadores/lembretes.processor';
 import { AcompanhamentoTarefa } from './tarefas/acompanhamento.tarefa';
+import { ConsultaPeriodicaTarefa } from './tarefas/consulta-periodica.tarefa';
 import { IndexacaoTarefa } from './tarefas/indexacao.tarefa';
 import { LembretesTarefa } from './tarefas/lembretes.tarefa';
 
@@ -52,6 +53,7 @@ import { LembretesTarefa } from './tarefas/lembretes.tarefa';
     LembretesTarefa,
     IndexacaoTarefa,
     AcompanhamentoTarefa,
+    ConsultaPeriodicaTarefa,
   ],
 })
 export class WorkerModule {}

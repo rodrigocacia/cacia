@@ -1134,6 +1134,9 @@ model Process {
   /// cada movimentação; nulo significa que o processo foi consultado uma vez
   /// e nunca mais — o comportamento do sistema anterior.
   juditTrackingId String?             @map("judit_tracking_id")
+  /// Última consulta avulsa pedida à Judit (cadastro, botão ou agendada).
+  /// A varredura periódica compara com o intervalo do escritório.
+  juditQueriedAt  DateTime?           @map("judit_queried_at")
   /// Unidade/vara do processo
   unit            String?
   type            ProcessType?
@@ -1748,6 +1751,11 @@ model Setting {
   /// O agente pode aplicar etiquetas JÁ CADASTRADAS. Nunca cria etiqueta nova:
   /// deixar o modelo inventar nome de etiqueta transforma o filtro em lixo.
   aiCanTagLead Boolean @default(false) @map("ai_can_tag_lead")
+
+  /// De quantas em quantas horas a CacIA pede à Judit uma consulta avulsa de
+  /// cada processo, além do monitoramento diário dela. 0 desliga: fica só o
+  /// monitoramento diário. Cada consulta é cobrada pela Judit.
+  processRefreshHours Int @default(6) @map("process_refresh_hours")
 
   createdAt DateTime  @default(now()) @map("created_at")
   updatedAt DateTime  @updatedAt @map("updated_at")

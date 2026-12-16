@@ -10,6 +10,7 @@ import {
   GraduationCap,
   Headset,
   Plug,
+  RefreshCw,
   Scale,
   Sparkles,
   Tags,
@@ -36,6 +37,11 @@ export const GruposDeConfiguracao: GrupoDaNav[] = [
         path: "/setting/question",
       },
       { nome: "Equipe", icone: Users, path: "/setting/equipe" },
+      {
+        nome: "Atualização dos processos",
+        icone: RefreshCw,
+        path: "/setting/atualizacao-processos",
+      },
     ],
   },
   {

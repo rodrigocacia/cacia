@@ -20,6 +20,7 @@ const CAMPOS = {
   notifyLawyerUpdateSystem: true,
   aiCanMoveLeadStage: true,
   aiCanTagLead: true,
+  processRefreshHours: true,
   updatedAt: true,
 } as const;
 

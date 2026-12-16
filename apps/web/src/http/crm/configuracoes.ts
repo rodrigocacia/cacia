@@ -6,6 +6,8 @@ export interface ConfiguracaoDoEscritorio {
   aiCanMoveLeadStage: boolean
   /** O agente pode aplicar etiquetas já cadastradas */
   aiCanTagLead: boolean
+  /** De quantas em quantas horas consultar os processos na Judit; 0 desliga */
+  processRefreshHours: number
   updatedAt: string
 }
 
@@ -21,7 +23,10 @@ export function obterConfiguracao(): Promise<ConfiguracaoDoEscritorio> {
  */
 export function atualizarConfiguracao(
   dados: Partial<
-    Pick<ConfiguracaoDoEscritorio, "aiCanMoveLeadStage" | "aiCanTagLead">
+    Pick<
+      ConfiguracaoDoEscritorio,
+      "aiCanMoveLeadStage" | "aiCanTagLead" | "processRefreshHours"
+    >
   >
 ): Promise<ConfiguracaoDoEscritorio> {
   return apiCrm

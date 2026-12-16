@@ -26,8 +26,15 @@ export class AcompanhamentoProcessoProcessor extends WorkerHost {
 
   async process(
     job: Job<JobAcompanhamentoProcesso>,
-  ): Promise<{ ativado: boolean }> {
+  ): Promise<{ ativado?: boolean; consultado?: boolean }> {
     const { officeId, processId, numero } = job.data;
+
+    // Consulta periódica (ConsultaPeriodicaTarefa): lança em caso de erro,
+    // para a fila tentar de novo.
+    if (job.name === 'consultar') {
+      await this.processes.consultarAgendado(officeId, processId);
+      return { consultado: true };
+    }
 
     await this.processes.ativarAcompanhamento(officeId, processId, numero);
 
